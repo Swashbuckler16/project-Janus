@@ -3,7 +3,7 @@
 > **Zero-Knowledge Android Secrets Vault & Dual-Flavor Mobile Authentication Security Testbed**
 
 [![CI/CD](https://github.com/Swashbuckler16/project-Janus/actions/workflows/ci.yml/badge.svg)](https://github.com/Swashbuckler16/project-Janus/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Android-green.svg)](https://developer.android.com)
 [![Architecture](https://img.shields.io/badge/Architecture-5--Module%20%7C%20prod%20%26%20lab%20Flavors-orange.svg)](#multi-module--product-flavor-architecture)
 [![Threat Model](https://img.shields.io/badge/Security-Threat%20Model%20%26%20Benchmarks-red.svg)](THREAT_MODEL.md)
@@ -117,7 +117,7 @@ graph TD
 │       └── Results/                    # Empirical CSV datasets, plots & sample PDF audit reports
 ├── .github/workflows/ci.yml            # Multi-module tests, prodDebug/labDebug/prodRelease R8 builds & Python tests
 ├── THREAT_MODEL.md                     # Formal threat model, trust boundaries & empirical findings
-└── LICENSE                             # MIT License
+└── LICENSE                             # GNU General Public License v3.0
 ```
 
 ---
@@ -182,4 +182,12 @@ The fix enforces a **Zero-Persistence Legacy Policy** (verified by [SecurePinSto
 
 ## Research Disclaimer & License
 
-The `lab` flavor and Python Attack Controller are built strictly for **academic and authorized security research**. Do not run offensive tooling against targets without explicit permission. Licensed under the [MIT License](LICENSE).
+The `lab` flavor and Python Attack Controller are built strictly for **academic and authorized security research**. Do not run offensive tooling against targets without explicit permission.
+
+### License
+
+Copyright (C) 2026 **Atharva Ghag (SwashBuckler16)**
+
+This program is free software: you can redistribute it and/or modify it under the terms of the **GNU General Public License** as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the [GNU General Public License v3.0](LICENSE) for full details.
