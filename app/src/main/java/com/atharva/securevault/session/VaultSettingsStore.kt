@@ -1,6 +1,7 @@
 package com.atharva.securevault.session
 
 import android.content.Context
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,12 +33,12 @@ class VaultSettingsStore(context: Context) {
     val selfDestructEnabled: StateFlow<Boolean> = _selfDestructEnabled.asStateFlow()
 
     fun setAutoLockOption(option: AutoLockOption) {
-        prefs.edit().putString(KEY_AUTO_LOCK_OPTION, option.name).commit()
+        prefs.edit { putString(KEY_AUTO_LOCK_OPTION, option.name) }
         _autoLockOption.value = option
     }
 
     fun setSelfDestructEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_SELF_DESTRUCT, enabled).commit()
+        prefs.edit { putBoolean(KEY_SELF_DESTRUCT, enabled) }
         _selfDestructEnabled.value = enabled
     }
 

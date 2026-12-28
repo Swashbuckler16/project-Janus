@@ -28,8 +28,8 @@ jobs:
       - name: Grant Execute Permission for Gradlew
         run: chmod +x gradlew
 
-      - name: Run Multi-Module & Multi-Flavor Unit Tests
-        run: ./gradlew :core:security:testDebugUnitTest :core:defense:testDebugUnitTest :core:vault:testDebugUnitTest :core:network:testDebugUnitTest :app:testProdDebugUnitTest :app:testLabDebugUnitTest --continue --stacktrace
+      - name: Run Multi-Module & Multi-Flavor Unit Tests + Android Lint
+        run: ./gradlew :core:security:testDebugUnitTest :core:defense:testDebugUnitTest :core:vault:testDebugUnitTest :core:network:testDebugUnitTest :app:testProdDebugUnitTest :app:testLabDebugUnitTest :app:lintProdDebug :app:lintLabDebug --continue --stacktrace
 
       - name: Assemble Prod & Lab APKs (Including R8 Release Verification)
         run: ./gradlew :app:assembleProdDebug :app:assembleLabDebug :app:assembleProdRelease --stacktrace

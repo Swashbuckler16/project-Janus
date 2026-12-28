@@ -86,9 +86,11 @@ private class ActiveLabBridge(
 
         navGraphBuilder.composable(LabRoutes.COMPROMISE_REPORT) {
             val snapshot by compromiseSnapshot.collectAsState()
+            val liveAttempts by labServer.attempts.collectAsState()
+            val liveResponseTime by labServer.lastResponseTime.collectAsState()
             CompromiseReportScreen(
-                attempts = snapshot?.attempts ?: labServer.attempts.value,
-                responseTime = snapshot?.responseTimeMs ?: labServer.lastResponseTime.value,
+                attempts = snapshot?.attempts ?: liveAttempts,
+                responseTime = snapshot?.responseTimeMs ?: liveResponseTime,
                 onViewVault = onViewVaultAfterCompromise,
                 onLock = onLockVault
             )

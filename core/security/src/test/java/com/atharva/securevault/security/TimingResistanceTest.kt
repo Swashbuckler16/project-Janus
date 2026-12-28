@@ -43,23 +43,23 @@ class TimingResistanceTest {
 
     @Test
     fun statisticalTiming_earlyExitLeaksSignificantlyMoreThanConstantTime() {
-        // Use 8 KB buffers so early-exit (byte 0 mismatch) vs late-exit (byte 8191 mismatch)
-        // creates an unmistakable, reproducible timing gap even on noisy CI VMs.
-        val size = 8192
+        // Use 32 KB buffers + Dudect-style 10% trimmed samples to eliminate OS scheduler
+        // preemption outliers on busy CI / parallel build machines.
+        val size = 32_768
         val target = ByteArray(size) { 0x5A }
         val mismatchFirst = target.copyOf().apply { this[0] = 0x00 }
         val mismatchLast = target.copyOf().apply { this[size - 1] = 0x00 }
 
         // JIT warmup
-        repeat(2000) {
+        repeat(1000) {
             cryptoService.vulnerableEarlyExitEquals(target, mismatchFirst)
             cryptoService.vulnerableEarlyExitEquals(target, mismatchLast)
             cryptoService.constantTimeEquals(target, mismatchFirst)
             cryptoService.constantTimeEquals(target, mismatchLast)
         }
 
-        val samples = 150
-        val innerReps = 100
+        val samples = 120
+        val innerReps = 50
         val earlyFirst = DoubleArray(samples)
         val earlyLast = DoubleArray(samples)
         val constFirst = DoubleArray(samples)
@@ -84,9 +84,14 @@ class TimingResistanceTest {
             constLast[i] = (System.nanoTime() - t3).toDouble()
         }
 
-        val earlyRatio = earlyLast.average() / earlyFirst.average().coerceAtLeast(1.0)
-        val earlyT = abs(welchT(earlyFirst, earlyLast))
-        val constRatio = constLast.average() / constFirst.average().coerceAtLeast(1.0)
+        val trimmedEarlyFirst = trimOutliers(earlyFirst)
+        val trimmedEarlyLast = trimOutliers(earlyLast)
+        val trimmedConstFirst = trimOutliers(constFirst)
+        val trimmedConstLast = trimOutliers(constLast)
+
+        val earlyRatio = trimmedEarlyLast.average() / trimmedEarlyFirst.average().coerceAtLeast(1.0)
+        val earlyT = abs(welchT(trimmedEarlyFirst, trimmedEarlyLast))
+        val constRatio = trimmedConstLast.average() / trimmedConstFirst.average().coerceAtLeast(1.0)
 
         assertTrue(
             "Early-exit comparison must exhibit a measurable timing leak (ratio=$earlyRatio, |t|=$earlyT)",
@@ -96,6 +101,16 @@ class TimingResistanceTest {
             "Constant-time comparison must stay balanced across mismatch positions (ratio=$constRatio)",
             constRatio in 0.5..2.0
         )
+    }
+
+    /**
+     * Dudect-style percentile cropping: discards bottom 10% and top 10% timing samples
+     * so single OS preemption spikes do not skew statistical timing assertions.
+     */
+    private fun trimOutliers(values: DoubleArray): DoubleArray {
+        val sorted = values.sortedArray()
+        val drop = (sorted.size * 0.10).toInt().coerceAtLeast(1)
+        return sorted.copyOfRange(drop, sorted.size - drop)
     }
 
     private fun welchT(a: DoubleArray, b: DoubleArray): Double {

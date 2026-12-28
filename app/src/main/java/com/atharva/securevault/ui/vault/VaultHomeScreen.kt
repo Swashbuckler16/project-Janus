@@ -1,10 +1,10 @@
 package com.atharva.securevault.ui.vault
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.view.autofill.AutofillManager
+import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -556,7 +556,7 @@ fun VaultHomeScreen(
                 showSettingsDialog = false
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     val intent = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
-                        data = Uri.parse("package:${context.packageName}")
+                        data = "package:${context.packageName}".toUri()
                     }
                     runCatching { context.startActivity(intent) }
                         .onFailure { viewModel.notifyMessage("Open Android Settings → Passwords & Autofill") }
