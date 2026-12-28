@@ -66,7 +66,7 @@ class TestAttackController(unittest.TestCase):
     def test_valid_pin_parses_telemetry(self):
         _MockLabHandler.mode = "ok"
         res = attack_main.test_pin("0042", "127.0.0.1", self.port)
-        self.assertIsNotNone(res)
+        assert res is not None
         self.assertTrue(res["success"])
         self.assertEqual(res["algorithm"], "PBKDF2_HMAC_SHA256")
         self.assertTrue(res["constant_time"])
@@ -75,13 +75,13 @@ class TestAttackController(unittest.TestCase):
     def test_wrong_pin_returns_failure(self):
         _MockLabHandler.mode = "ok"
         res = attack_main.test_pin("0000", "127.0.0.1", self.port)
-        self.assertIsNotNone(res)
+        assert res is not None
         self.assertFalse(res["success"])
 
     def test_http_429_parses_retry_after_and_tier(self):
         _MockLabHandler.mode = "rate_limit"
         res = attack_main.test_pin("0000", "127.0.0.1", self.port)
-        self.assertIsNotNone(res)
+        assert res is not None
         self.assertFalse(res["success"])
         self.assertTrue(res["rate_limited"])
         self.assertEqual(res["retry_after"], 30)

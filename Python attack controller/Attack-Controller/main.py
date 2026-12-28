@@ -1,6 +1,7 @@
 import json
 import time
 import argparse
+from typing import Any, Dict, Optional
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 from attack_strategies import sequential_pins, dictionary_pins, run_concurrent_burst
@@ -18,7 +19,7 @@ def _lab_control_request(
     target_ip: str,
     target_port: int,
     lab_pin: str = DEFAULT_LAB_PIN,
-    payload: dict = None,
+    payload: Optional[Dict[str, Any]] = None,
     timeout: float = 10.0
 ):
     """Calls an authenticated Project Janus Lab control endpoint (GET /lab/status, POST /lab/configure, /lab/reset)."""
@@ -44,13 +45,13 @@ def reset_lab(target_ip: str, target_port: int, lab_pin: str = DEFAULT_LAB_PIN):
 def configure_lab(
     target_ip: str,
     target_port: int,
-    target_pin: str = None,
-    algorithm: str = None,
-    defense_mode: str = None,
+    target_pin: Optional[str] = None,
+    algorithm: Optional[str] = None,
+    defense_mode: Optional[str] = None,
     reset: bool = True,
     lab_pin: str = DEFAULT_LAB_PIN
 ):
-    body = {"reset": reset}
+    body: Dict[str, Any] = {"reset": reset}
     if target_pin is not None:
         body["targetPin"] = target_pin
     if algorithm is not None:
@@ -98,30 +99,33 @@ def test_pin(pin: str, target_ip: str, target_port: int):
 
     except HTTPError as e:
         elapsed_ms = (time.perf_counter() - start) * 1000
-        if e.code == 429:
-            try:
-                error_body = json.loads(e.read().decode("utf-8"))
-            except Exception:
-                error_body = {}
-            retry_header = e.headers.get("Retry-After")
-            retry_after = int(retry_header) if retry_header and retry_header.isdigit() else int(error_body.get("retryAfterSeconds") or 1)
-            return {
-                "success": False,
-                "rate_limited": True,
-                "tier": error_body.get("tier", "RATE_LIMIT"),
-                "failed_attempts": error_body.get("failedAttempts"),
-                "retry_after": retry_after,
-                "reason": error_body.get("reason", "Defensive rate limit triggered"),
-                "attempt": None,
-                "response_time_ms": round(elapsed_ms, 2),
-                "execution_time_nanos": None,
-                "algorithm": None,
-                "constant_time": None,
-                "hardware_backed": None,
-                "network_time_ms": round(elapsed_ms, 2)
-            }
-        print(f"HTTP error: {e.code}")
-        return None
+        try:
+            if e.code == 429:
+                try:
+                    error_body = json.loads(e.read().decode("utf-8"))
+                except Exception:
+                    error_body = {}
+                retry_header = e.headers.get("Retry-After")
+                retry_after = int(retry_header) if retry_header and retry_header.isdigit() else int(error_body.get("retryAfterSeconds") or 1)
+                return {
+                    "success": False,
+                    "rate_limited": True,
+                    "tier": error_body.get("tier", "RATE_LIMIT"),
+                    "failed_attempts": error_body.get("failedAttempts"),
+                    "retry_after": retry_after,
+                    "reason": error_body.get("reason", "Defensive rate limit triggered"),
+                    "attempt": None,
+                    "response_time_ms": round(elapsed_ms, 2),
+                    "execution_time_nanos": None,
+                    "algorithm": None,
+                    "constant_time": None,
+                    "hardware_backed": None,
+                    "network_time_ms": round(elapsed_ms, 2)
+                }
+            print(f"HTTP error: {e.code}")
+            return None
+        finally:
+            e.close()
 
     except URLError as e:
         print(f"Connection error: {e.reason}")

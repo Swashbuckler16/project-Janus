@@ -1,0 +1,10 @@
+{
+  "extraPaths": [
+    "Python attack controller/Attack-Controller"
+  ],
+  "include": [
+    "Python attack controller/Attack-Controller"
+  ],
+  "pythonVersion": "3.11",
+  "typeCheckingMode": "basic"
+}

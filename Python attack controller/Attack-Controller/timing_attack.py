@@ -11,7 +11,7 @@ import math
 import random
 import statistics
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Any, Dict, List, Tuple
 
 from main import configure_lab, test_pin, DEFAULT_LAB_PIN, TARGET_IP, TARGET_PORT
 
@@ -19,7 +19,7 @@ from main import configure_lab, test_pin, DEFAULT_LAB_PIN, TARGET_IP, TARGET_POR
 DUDECT_T_THRESHOLD = 4.5
 
 
-def welch_t_test(sample_a: List[float], sample_b: List[float]) -> Dict[str, float]:
+def welch_t_test(sample_a: List[float], sample_b: List[float]) -> Dict[str, Any]:
     """
     Computes Welch's two-sample t-statistic (unequal variances) and two-tailed p-value
     approximation using pure Python standard library math.
