@@ -19,11 +19,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.atharva.securevault.DefenseMode
 import com.atharva.securevault.authentication.ResearchAuthenticator
+import com.atharva.securevault.network.LabRequestEvent
 import com.atharva.securevault.network.LabServer
 import com.atharva.securevault.security.LabPinStore
 import com.atharva.securevault.security.crypto.HashAlgorithm
@@ -33,6 +35,11 @@ import com.atharva.securevault.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun ResearchModeScreen(
@@ -159,8 +166,12 @@ fun SecurityLabScreen(
 
     var selectedAlgorithm by remember { mutableStateOf(pinStore.getActiveAlgorithm()) }
     val attempts by labServer.attempts.collectAsState()
+    val blockedAttempts by labServer.blockedAttempts.collectAsState()
+    val lastResponseMs by labServer.lastResponseTime.collectAsState()
+    val recentEvents by labServer.recentEvents.collectAsState()
     val defenseMode by labServer.defenseMode.collectAsState()
     val defenseState by labServer.defenseManager.defenseState.collectAsState()
+    val deviceIp = remember { resolveLocalIpv4() }
     val scrollState = rememberScrollState()
 
     fun persistPinAsync(pinToSave: String, algorithm: HashAlgorithm, successText: String) {
@@ -228,7 +239,42 @@ fun SecurityLabScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(18.dp))
+
+        // Live Daemon Endpoint Banner
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(AmberDeep, shape = RoundedCornerShape(14.dp))
+                .border(1.dp, AmberBorder, RoundedCornerShape(14.dp))
+                .padding(14.dp)
+        ) {
+            Column {
+                Text(
+                    text = "EMBEDDED LAB DAEMON • ONLINE",
+                    color = AmberLight,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "http://$deviceIp:8080/lab/verify",
+                    color = WarmIvory,
+                    fontSize = 14.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "USB tip: adb forward tcp:8080 tcp:8080 • Control: X-Lab-Pin: 2468",
+                    color = SlateLight,
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
 
         Text(
             text = "Vault Target PIN",
@@ -400,7 +446,7 @@ fun SecurityLabScreen(
         Spacer(modifier = Modifier.height(24.dp))
 
         Text(
-            text = "Activity Summary",
+            text = "Live Attack Monitor",
             color = WarmCream,
             fontSize = 15.sp,
             fontWeight = FontWeight.SemiBold
@@ -416,15 +462,65 @@ fun SecurityLabScreen(
                 .padding(16.dp)
         ) {
             Column {
-                DiagRow(label = "Tier", value = defenseState.tier.displayName)
-                Spacer(modifier = Modifier.height(10.dp))
+                // Live 4-metric grid
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    LiveStatCell(label = "Verified", value = "$attempts", highlight = false)
+                    LiveStatCell(label = "429 Blocked", value = "$blockedAttempts", highlight = blockedAttempts > 0)
+                    LiveStatCell(label = "Failed", value = "${defenseState.failedAttempts}", highlight = defenseState.failedAttempts >= 4)
+                    LiveStatCell(label = "Last ms", value = "$lastResponseMs", highlight = false)
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
                 HorizontalDivider(color = OutlineVariantDark)
-                Spacer(modifier = Modifier.height(10.dp))
-                DiagRow(label = "Failed Attempts", value = "${defenseState.failedAttempts}")
-                Spacer(modifier = Modifier.height(10.dp))
-                HorizontalDivider(color = OutlineVariantDark)
-                Spacer(modifier = Modifier.height(10.dp))
-                DiagRow(label = "HTTP Requests", value = "$attempts")
+                Spacer(modifier = Modifier.height(12.dp))
+
+                DiagRow(label = "Active Tier", value = defenseState.tier.displayName)
+                Spacer(modifier = Modifier.height(8.dp))
+
+                val tokenFraction = (defenseState.remainingTokens / 5.0).toFloat().coerceIn(0f, 1f)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(text = "Token Bucket Capacity", color = SlateLight, fontSize = 12.sp)
+                    Text(
+                        text = String.format(Locale.US, "%.1f / 5.0", defenseState.remainingTokens),
+                        color = AmberSoft,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { tokenFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp)),
+                    color = if (tokenFraction < 0.25f) WarmCoral else AmberPrimary,
+                    trackColor = SlateDark
+                )
+
+                if (recentEvents.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(color = OutlineVariantDark)
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Recent Incoming Probes",
+                        color = SlateIce,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    val fmt = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
+                    recentEvents.take(8).forEach { ev ->
+                        LiveEventRow(event = ev, timeLabel = fmt.format(Date(ev.timestampMs)))
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(16.dp))
 
                 OutlinedButton(
@@ -548,4 +644,70 @@ private fun DiagRow(label: String, value: String) {
         Text(text = label, color = SlateLight, fontSize = 13.sp)
         Text(text = value, color = WarmIvory, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
+}
+
+@Composable
+private fun LiveStatCell(label: String, value: String, highlight: Boolean) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            color = if (highlight) WarmCoral else WarmIvory,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(text = label, color = SlateMuted, fontSize = 10.sp)
+    }
+}
+
+@Composable
+private fun LiveEventRow(event: LabRequestEvent, timeLabel: String) {
+    val statusText = when {
+        event.httpStatus == 429 -> "429 BLOCKED"
+        event.isSuccess -> "200 CRACKED"
+        else -> "200 FAIL"
+    }
+    val statusColor = when {
+        event.httpStatus == 429 -> WarmCoral
+        event.isSuccess -> AmberPrimary
+        else -> SlateLight
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "$timeLabel  PIN ${event.candidatePin}",
+            color = WarmIvory,
+            fontSize = 11.sp,
+            fontFamily = FontFamily.Monospace
+        )
+        Text(
+            text = "$statusText (${event.responseTimeMs}ms)",
+            color = statusColor,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = FontFamily.Monospace
+        )
+    }
+}
+
+private fun resolveLocalIpv4(): String {
+    return runCatching {
+        val interfaces = NetworkInterface.getNetworkInterfaces()
+        while (interfaces != null && interfaces.hasMoreElements()) {
+            val iface = interfaces.nextElement()
+            if (iface.isLoopback || !iface.isUp) continue
+            val addrs = iface.inetAddresses
+            while (addrs.hasMoreElements()) {
+                val addr = addrs.nextElement()
+                if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                    return addr.hostAddress ?: "127.0.0.1"
+                }
+            }
+        }
+        "127.0.0.1"
+    }.getOrDefault("127.0.0.1")
 }

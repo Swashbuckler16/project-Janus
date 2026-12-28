@@ -14,6 +14,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicInteger
 
+data class LabRequestEvent(
+    val timestampMs: Long,
+    val candidatePin: String,
+    val httpStatus: Int,
+    val isSuccess: Boolean,
+    val responseTimeMs: Long,
+    val tierName: String,
+    val algorithmName: String
+)
+
 /**
  * Control-plane delegate allowing authenticated lab clients to inspect and reconfigure
  * KDF algorithm and target PIN between automated benchmark runs.
@@ -56,6 +66,7 @@ class LabServer(
     companion object {
         const val HEADER_LAB_PIN = "x-lab-pin"
         const val DEFAULT_LAB_CONTROL_PIN = "2468"
+        private const val MAX_RECENT_EVENTS = 15
     }
 
     constructor(
@@ -77,6 +88,10 @@ class LabServer(
 
     private val _blockedAttempts = MutableStateFlow(0)
     val blockedAttempts: StateFlow<Int> = _blockedAttempts.asStateFlow()
+
+    private val eventLock = Any()
+    private val _recentEvents = MutableStateFlow<List<LabRequestEvent>>(emptyList())
+    val recentEvents: StateFlow<List<LabRequestEvent>> = _recentEvents.asStateFlow()
 
     private val _vaultUnlocked = MutableStateFlow(false)
     val vaultUnlocked: StateFlow<Boolean> = _vaultUnlocked.asStateFlow()
@@ -105,7 +120,16 @@ class LabServer(
         _successfulAttempt.value = 0
         _lastResponseTime.value = 0
         _experimentStartTime.value = null
+        synchronized(eventLock) {
+            _recentEvents.value = emptyList()
+        }
         defenseManager.resetDefenseState()
+    }
+
+    private fun recordEvent(event: LabRequestEvent) {
+        synchronized(eventLock) {
+            _recentEvents.value = (listOf(event) + _recentEvents.value).take(MAX_RECENT_EVENTS)
+        }
     }
 
     override fun serve(session: IHTTPSession): Response {
@@ -218,6 +242,17 @@ class LabServer(
             val defenseCheck = defenseManager.evaluateBeforeVerification(activeMode)
             if (!defenseCheck.isAllowed) {
                 _blockedAttempts.value = blockedCounter.incrementAndGet()
+                recordEvent(
+                    LabRequestEvent(
+                        timestampMs = System.currentTimeMillis(),
+                        candidatePin = pin,
+                        httpStatus = 429,
+                        isSuccess = false,
+                        responseTimeMs = 0L,
+                        tierName = defenseCheck.tier.name,
+                        algorithmName = controlDelegate?.getActiveAlgorithm()?.name ?: "RATE_LIMIT"
+                    )
+                )
                 val errorJson = JSONObject().apply {
                     put("error", "rate_limit_exceeded")
                     put("tier", defenseCheck.tier.name)
@@ -264,6 +299,18 @@ class LabServer(
 
             val responseTimeMs = telemetry.executionTimeMs.toLong() + defenseCheck.penaltyDelayMs
             _lastResponseTime.value = responseTimeMs
+
+            recordEvent(
+                LabRequestEvent(
+                    timestampMs = System.currentTimeMillis(),
+                    candidatePin = pin,
+                    httpStatus = 200,
+                    isSuccess = success,
+                    responseTimeMs = responseTimeMs,
+                    tierName = outcomeState.tier.name,
+                    algorithmName = telemetry.algorithm.name
+                )
+            )
 
             val response = JSONObject().apply {
                 put("success", success)
