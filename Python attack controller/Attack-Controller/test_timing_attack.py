@@ -1,6 +1,6 @@
 import unittest
 
-import timing_attack
+import timing_attack 
 
 
 class TestTimingAttackEvaluator(unittest.TestCase):

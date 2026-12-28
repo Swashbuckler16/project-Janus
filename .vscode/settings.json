@@ -1,5 +1,8 @@
 {
   "python.analysis.extraPaths": [
     "${workspaceFolder}/Python attack controller/Attack-Controller"
+  ],
+  "python.autoComplete.extraPaths": [
+    "${workspaceFolder}/Python attack controller/Attack-Controller"
   ]
 }

@@ -1,0 +1,13 @@
+[tool.pyrefly]
+project-includes = ["Python attack controller/Attack-Controller"]
+search-path = ["Python attack controller/Attack-Controller"]
+
+[tool.pyright]
+include = ["Python attack controller/Attack-Controller"]
+typeCheckingMode = "basic"
+executionEnvironments = [
+    { root = "Python attack controller/Attack-Controller", extraPaths = ["Python attack controller/Attack-Controller"] }
+]
+
+[tool.mypy]
+mypy_path = "Python attack controller/Attack-Controller"
