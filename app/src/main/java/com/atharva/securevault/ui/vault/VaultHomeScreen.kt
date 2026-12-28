@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -27,7 +28,10 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.fragment.app.FragmentActivity
+import com.atharva.securevault.auth.BiometricPromptController
 import com.atharva.securevault.ui.theme.*
+import kotlinx.coroutines.launch
 import com.atharva.securevault.vault.crypto.PasswordStrength
 import com.atharva.securevault.vault.model.VaultCategory
 import com.atharva.securevault.vault.model.VaultItem
@@ -35,11 +39,16 @@ import com.atharva.securevault.vault.model.VaultItem
 @Composable
 fun VaultHomeScreen(
     viewModel: VaultViewModel,
+    biometricController: BiometricPromptController,
     onChangePin: () -> Unit,
     onLock: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val biometricEnabled by biometricController.isEnabled.collectAsState()
+    val biometricAvailable = remember { biometricController.isStrongBiometricAvailable() }
+    val activity = LocalContext.current as? FragmentActivity
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     var inspectingItem by remember { mutableStateOf<VaultItem?>(null) }
     var editingItem by remember { mutableStateOf<VaultItem?>(null) }
@@ -135,6 +144,42 @@ fun VaultHomeScreen(
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (biometricAvailable && activity != null) {
+                        IconButton(
+                            onClick = {
+                                if (biometricEnabled) {
+                                    biometricController.disableBiometrics()
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Biometric unlock disabled")
+                                    }
+                                } else {
+                                    biometricController.promptToEnroll(activity) { _, msg ->
+                                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(if (biometricEnabled) AmberSurface else SlateSurface)
+                                .border(
+                                    1.dp,
+                                    if (biometricEnabled) AmberPrimary else SlateHighlight,
+                                    CircleShape
+                                )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Fingerprint,
+                                contentDescription = if (biometricEnabled) {
+                                    "Disable Biometric Unlock"
+                                } else {
+                                    "Enable Biometric Unlock"
+                                },
+                                tint = if (biometricEnabled) AmberLight else SlateIce,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onChangePin,
                         modifier = Modifier

@@ -168,7 +168,7 @@ fun SecurityLabScreen(
         saveMessage = "Updating..."
         scope.launch {
             withContext(Dispatchers.Default) {
-                pinStore.savePin(pinToSave, algorithm)
+                pinStore.savePin(pinToSave, algorithm, persistPlaintextForLab = true)
             }
             labServer.resetAttempts()
             isSaving = false

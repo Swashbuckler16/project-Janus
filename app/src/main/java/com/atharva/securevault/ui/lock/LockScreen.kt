@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tune
@@ -16,12 +17,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.fragment.app.FragmentActivity
+import com.atharva.securevault.auth.BiometricPromptController
 import com.atharva.securevault.ui.components.PinDotsIndicator
 import com.atharva.securevault.ui.components.PinKeypad
 import com.atharva.securevault.ui.theme.*
@@ -30,10 +37,21 @@ import com.atharva.securevault.ui.theme.*
 fun LockScreen(
     viewModel: LockViewModel,
     isLabAvailable: Boolean,
+    biometricController: BiometricPromptController,
     onUnlocked: () -> Unit,
+    onBiometricUnlocked: () -> Unit,
     onOpenLab: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val biometricEnabled by biometricController.isEnabled.collectAsState()
+    val context = LocalContext.current
+    val activity = context as? FragmentActivity
+    var biometricMessage by remember { mutableStateOf<String?>(null) }
+
+    val showBiometricButton = biometricEnabled &&
+        biometricController.isStrongBiometricAvailable() &&
+        uiState.isKeypadEnabled &&
+        activity != null
 
     LaunchedEffect(viewModel) {
         viewModel.unlockEvents.collect {
@@ -154,8 +172,8 @@ fun LockScreen(
             Spacer(modifier = Modifier.height(6.dp))
 
             Text(
-                text = uiState.statusText,
-                color = if (uiState.isError || uiState.isLockedOut) WarmCoral else SlateLight,
+                text = biometricMessage ?: uiState.statusText,
+                color = if (uiState.isError || uiState.isLockedOut || biometricMessage != null) WarmCoral else SlateLight,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Normal
             )
@@ -166,11 +184,50 @@ fun LockScreen(
                 pinLength = uiState.enteredPin.length,
                 isError = uiState.isError
             )
+
+            if (showBiometricButton) {
+                Spacer(modifier = Modifier.height(20.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(AmberSurface)
+                        .border(1.dp, AmberBorder, RoundedCornerShape(22.dp))
+                        .clickable {
+                            biometricMessage = null
+                            activity?.let { host ->
+                                biometricController.promptToUnlock(
+                                    activity = host,
+                                    onSuccess = onBiometricUnlocked,
+                                    onError = { msg -> biometricMessage = msg }
+                                )
+                            }
+                        }
+                        .padding(horizontal = 16.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Fingerprint,
+                        contentDescription = "Unlock with Biometrics",
+                        tint = AmberLight,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Unlock with Biometrics",
+                        color = AmberSoft,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
         }
 
         PinKeypad(
             enabled = uiState.isKeypadEnabled,
-            onKeyClick = viewModel::onKeyPress
+            onKeyClick = { digit ->
+                biometricMessage = null
+                viewModel.onKeyPress(digit)
+            }
         )
 
         Spacer(modifier = Modifier.height(4.dp))

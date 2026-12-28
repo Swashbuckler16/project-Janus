@@ -97,7 +97,13 @@ fun VaultNavHost(container: AppContainer) {
             LockScreen(
                 viewModel = lockViewModel,
                 isLabAvailable = container.labBridge.isLabAvailable,
+                biometricController = container.biometricController,
                 onUnlocked = {
+                    container.labBridge.clearLabSession()
+                    unlockVaultAndNavigateHome(VaultRoutes.LOCK)
+                },
+                onBiometricUnlocked = {
+                    container.defenseManager.recordAttemptResult(isSuccess = true)
                     container.labBridge.clearLabSession()
                     unlockVaultAndNavigateHome(VaultRoutes.LOCK)
                 },
@@ -120,6 +126,7 @@ fun VaultNavHost(container: AppContainer) {
             )
             VaultHomeScreen(
                 viewModel = vaultViewModel,
+                biometricController = container.biometricController,
                 onChangePin = {
                     navController.navigate(VaultRoutes.CHANGE_PIN)
                 },

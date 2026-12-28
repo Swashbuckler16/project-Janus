@@ -1,6 +1,7 @@
 package com.atharva.securevault.di
 
 import android.content.Context
+import com.atharva.securevault.auth.BiometricPromptController
 import com.atharva.securevault.authentication.PinAuthenticator
 import com.atharva.securevault.defense.DefenseManager
 import com.atharva.securevault.lab.LabBridge
@@ -23,6 +24,7 @@ class AppContainer(context: Context) {
     val vaultRepository: EncryptedVaultRepository = EncryptedVaultRepository(appContext)
     val passwordGenerator: PasswordGenerator = PasswordGenerator()
     val clipboardManager: SecureClipboardManager = SecureClipboardManager(appContext)
+    val biometricController: BiometricPromptController = BiometricPromptController(appContext)
 
     val sessionManager: VaultSessionManager = VaultSessionManager(
         onLocked = {

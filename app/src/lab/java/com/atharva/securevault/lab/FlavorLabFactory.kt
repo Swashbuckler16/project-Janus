@@ -46,7 +46,7 @@ private class ActiveLabBridge(
     override fun onAppStart() {
         // Seed default test PIN only in 'lab' flavor so benchmark scripts work out of the box.
         if (!pinStore.isConfigured()) {
-            pinStore.savePin("1234", pinStore.getActiveAlgorithm())
+            pinStore.savePin("1234", pinStore.getActiveAlgorithm(), persistPlaintextForLab = true)
         }
         runCatching { labServer.start() }
             .onFailure { it.printStackTrace() }

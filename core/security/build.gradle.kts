@@ -24,4 +24,5 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     testImplementation(libs.junit)
     testImplementation(libs.androidx.junit)
+    testImplementation("org.json:json:20240303")
 }
