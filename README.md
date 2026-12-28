@@ -68,7 +68,9 @@ graph TD
 - **KEK / DEK Hierarchy:** Hardware-backed Android Keystore AES-256-GCM Key Encryption Key (`project_janus_master_key`) wraps a random 256-bit Data Encryption Key (DEK).
 - **Per-Record Authenticated Encryption + AAD:** Every Password, Secure Note, and Card is serialized and encrypted with a fresh random 96-bit IV and **Additional Authenticated Data (AAD)** bound to `recordId|category|v1`—preventing ciphertext-swapping across SQLite rows (`AEADBadTagException`).
 - **Zero Plaintext Metadata on Disk:** SQLite stores only `(id, category, encrypted_payload, timestamps)`—titles, usernames, URLs, and secrets never touch disk in plaintext.
-- **Active Memory Eviction:** Locking the vault (manually or via 30s background auto-lock via `ProcessLifecycleOwner`) immediately zeroes the in-memory DEK byte array (`fill(0)`), clears the decrypted `StateFlow` item list, and wipes owned secrets from the clipboard.
+- **Portable Encrypted Backups (`.janusvault`):** Passphrase-encrypted export/import via Android Storage Access Framework (zero storage permissions) using **PBKDF2-HMAC-SHA256 (210,000 rounds, OWASP recommended)** + AES-256-GCM with header-bound AAD against KDF downgrade and tampering.
+- **RFC 6238 Live TOTP 2FA & Offline Security Audit:** Generates live 6-digit TOTP codes with countdown progress bars from Base32 secrets, and runs an in-memory Vault Health Audit scoring password entropy, SHA-256 reuse detection, and 2FA coverage.
+- **Active Memory Eviction:** Locking the vault (manually or via configurable `0s / 30s / 1m / 5m` `ProcessLifecycleOwner` background auto-lock) immediately zeroes the in-memory DEK byte array (`fill(0)`), clears the decrypted `StateFlow` item list, and wipes owned secrets from the clipboard.
 
 ### 2. Hardware-Bound Biometric `CryptoObject` (`:core:security`)
 - `BiometricCryptoManager` creates a dedicated Keystore AES-256-GCM key with `setUserAuthenticationRequired(true)`, `AUTH_BIOMETRIC_STRONG` (Class 3 per-use hardware auth), and `setInvalidatedByBiometricEnrollment(true)`.

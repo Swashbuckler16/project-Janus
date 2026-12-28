@@ -1,5 +1,7 @@
 package com.atharva.securevault.ui.vault
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -31,10 +33,12 @@ import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import com.atharva.securevault.auth.BiometricPromptController
 import com.atharva.securevault.ui.theme.*
-import kotlinx.coroutines.launch
 import com.atharva.securevault.vault.crypto.PasswordStrength
+import com.atharva.securevault.vault.crypto.TotpCode
 import com.atharva.securevault.vault.model.VaultCategory
 import com.atharva.securevault.vault.model.VaultItem
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun VaultHomeScreen(
@@ -46,13 +50,55 @@ fun VaultHomeScreen(
     val uiState by viewModel.uiState.collectAsState()
     val biometricEnabled by biometricController.isEnabled.collectAsState()
     val biometricAvailable = remember { biometricController.isStrongBiometricAvailable() }
-    val activity = LocalContext.current as? FragmentActivity
+    val context = LocalContext.current
+    val activity = context as? FragmentActivity
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
     var inspectingItem by remember { mutableStateOf<VaultItem?>(null) }
     var editingItem by remember { mutableStateOf<VaultItem?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showHealthDialog by remember { mutableStateOf(false) }
+    var showSettingsDialog by remember { mutableStateOf(false) }
+    var showExportPassphraseDialog by remember { mutableStateOf(false) }
+    var pendingExportJson by remember { mutableStateOf<String?>(null) }
+    var pendingImportJson by remember { mutableStateOf<String?>(null) }
+
+    val createBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val json = pendingExportJson
+        pendingExportJson = null
+        if (uri != null && json != null) {
+            runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                viewModel.notifyMessage("Encrypted .janusvault backup exported")
+            }.onFailure {
+                viewModel.notifyMessage("Failed to write backup file")
+            }
+        }
+    }
+
+    val openBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.onSuccess { content ->
+                if (!content.isNullOrBlank()) {
+                    pendingImportJson = content
+                } else {
+                    viewModel.notifyMessage("Selected backup file is empty")
+                }
+            }.onFailure {
+                viewModel.notifyMessage("Unable to read backup file")
+            }
+        }
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.messages.collect { message ->
@@ -143,45 +189,38 @@ fun VaultHomeScreen(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (biometricAvailable && activity != null) {
-                        IconButton(
-                            onClick = {
-                                if (biometricEnabled) {
-                                    biometricController.disableBiometrics()
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar("Biometric unlock disabled")
-                                    }
-                                } else {
-                                    biometricController.promptToEnroll(activity) { _, msg ->
-                                        scope.launch { snackbarHostState.showSnackbar(msg) }
-                                    }
-                                }
-                            },
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(if (biometricEnabled) AmberSurface else SlateSurface)
-                                .border(
-                                    1.dp,
-                                    if (biometricEnabled) AmberPrimary else SlateHighlight,
-                                    CircleShape
-                                )
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Fingerprint,
-                                contentDescription = if (biometricEnabled) {
-                                    "Disable Biometric Unlock"
-                                } else {
-                                    "Enable Biometric Unlock"
-                                },
-                                tint = if (biometricEnabled) AmberLight else SlateIce,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Vault Health Score Pill
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(SlateSurface)
+                            .border(1.dp, SlateHighlight, RoundedCornerShape(20.dp))
+                            .clickable { showHealthDialog = true }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.HealthAndSafety,
+                            contentDescription = "Security Audit",
+                            tint = if (uiState.securityReport.score >= 80) AmberLight else WarmCoral,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "${uiState.securityReport.score}",
+                            color = WarmIvory,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
+
+                    // Unified Security & Backup Settings
                     IconButton(
-                        onClick = onChangePin,
+                        onClick = { showSettingsDialog = true },
                         modifier = Modifier
                             .size(40.dp)
                             .clip(CircleShape)
@@ -189,12 +228,13 @@ fun VaultHomeScreen(
                             .border(1.dp, SlateHighlight, CircleShape)
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Key,
-                            contentDescription = "Change PIN",
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = "Security Settings",
                             tint = SlateIce,
                             modifier = Modifier.size(18.dp)
                         )
                     }
+
                     IconButton(
                         onClick = onLock,
                         modifier = Modifier
@@ -358,6 +398,8 @@ fun VaultHomeScreen(
     inspectingItem?.let { item ->
         VaultItemDetailDialog(
             item = item,
+            isTotpSecret = viewModel::isTotpSecret,
+            generateTotp = { secret, now -> viewModel.generateTotp(secret, now) },
             onDismiss = { inspectingItem = null },
             onCopy = { label, value -> viewModel.copySecret(label, value) },
             onEdit = {
@@ -368,6 +410,82 @@ fun VaultHomeScreen(
             onDelete = {
                 inspectingItem = null
                 viewModel.deleteItem(item)
+            }
+        )
+    }
+
+    // Security Health Audit Dialog
+    if (showHealthDialog) {
+        VaultHealthAuditDialog(
+            report = uiState.securityReport,
+            isHardwareBacked = uiState.isHardwareBacked,
+            biometricEnabled = biometricEnabled,
+            onDismiss = { showHealthDialog = false },
+            onFixItem = { item ->
+                showHealthDialog = false
+                editingItem = item
+                showCreateDialog = true
+            }
+        )
+    }
+
+    // Unified Security & Backup Settings Dialog
+    if (showSettingsDialog) {
+        VaultSettingsDialog(
+            autoLockOption = uiState.autoLockOption,
+            biometricAvailable = biometricAvailable && activity != null,
+            biometricEnabled = biometricEnabled,
+            isBackupBusy = uiState.isBackupBusy,
+            onSelectAutoLock = viewModel::setAutoLockOption,
+            onToggleBiometrics = {
+                if (biometricEnabled) {
+                    biometricController.disableBiometrics()
+                    viewModel.notifyMessage("Biometric unlock disabled")
+                } else {
+                    activity?.let { host ->
+                        biometricController.promptToEnroll(host) { _, msg ->
+                            viewModel.notifyMessage(msg)
+                        }
+                    }
+                }
+            },
+            onExportBackup = {
+                showSettingsDialog = false
+                showExportPassphraseDialog = true
+            },
+            onImportBackup = {
+                showSettingsDialog = false
+                openBackupLauncher.launch(arrayOf("application/json", "*/*"))
+            },
+            onChangePin = {
+                showSettingsDialog = false
+                onChangePin()
+            },
+            onDismiss = { showSettingsDialog = false }
+        )
+    }
+
+    if (showExportPassphraseDialog) {
+        BackupPassphraseDialog(
+            isExport = true,
+            onDismiss = { showExportPassphraseDialog = false },
+            onConfirm = { passphrase ->
+                showExportPassphraseDialog = false
+                viewModel.prepareEncryptedExport(passphrase) { encryptedJson ->
+                    pendingExportJson = encryptedJson
+                    createBackupLauncher.launch("securevault_backup.janusvault")
+                }
+            }
+        )
+    }
+
+    pendingImportJson?.let { rawBackup ->
+        BackupPassphraseDialog(
+            isExport = false,
+            onDismiss = { pendingImportJson = null },
+            onConfirm = { passphrase ->
+                pendingImportJson = null
+                viewModel.importEncryptedBackup(rawBackup, passphrase)
             }
         )
     }
@@ -507,6 +625,8 @@ private fun VaultEntryCard(
 @Composable
 private fun VaultItemDetailDialog(
     item: VaultItem,
+    isTotpSecret: (String) -> Boolean,
+    generateTotp: (String, Long) -> TotpCode?,
     onDismiss: () -> Unit,
     onCopy: (String, String) -> Unit,
     onEdit: () -> Unit,
@@ -514,6 +634,20 @@ private fun VaultItemDetailDialog(
 ) {
     var revealSecret by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+
+    val hasLiveTotp = item.category == VaultCategory.PASSWORD && isTotpSecret(item.secondarySecret)
+    var liveTotp by remember(item.id, item.secondarySecret) {
+        mutableStateOf(if (hasLiveTotp) generateTotp(item.secondarySecret, System.currentTimeMillis()) else null)
+    }
+
+    LaunchedEffect(hasLiveTotp, item.secondarySecret) {
+        if (hasLiveTotp) {
+            while (true) {
+                liveTotp = generateTotp(item.secondarySecret, System.currentTimeMillis())
+                delay(1000L)
+            }
+        }
+    }
 
     val secretLabel = when (item.category) {
         VaultCategory.PASSWORD -> "Password"
@@ -592,7 +726,65 @@ private fun VaultItemDetailDialog(
                     )
                 }
 
-                if (item.secondarySecret.isNotBlank()) {
+                if (liveTotp != null) {
+                    val totp = liveTotp!!
+                    val formattedCode = if (totp.code.length == 6) {
+                        "${totp.code.substring(0, 3)} ${totp.code.substring(3)}"
+                    } else {
+                        totp.code
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(AmberDeep)
+                            .border(1.dp, AmberBorder, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "TOTP 2FA CODE • ${totp.remainingSeconds}s",
+                                color = AmberLight,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.8.sp
+                            )
+                            IconButton(
+                                onClick = { onCopy("2FA Code", totp.code) },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ContentCopy,
+                                    contentDescription = "Copy 2FA Code",
+                                    tint = AmberSoft,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = formattedCode,
+                            color = WarmIvory,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            letterSpacing = 3.sp
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { totp.remainingSeconds.toFloat() / totp.periodSeconds.toFloat() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp)),
+                            color = if (totp.remainingSeconds <= 5) WarmCoral else AmberPrimary,
+                            trackColor = SlateDark
+                        )
+                    }
+                } else if (item.secondarySecret.isNotBlank()) {
                     DetailField(
                         label = secondaryLabel,
                         value = if (revealSecret) item.secondarySecret else "••••••",

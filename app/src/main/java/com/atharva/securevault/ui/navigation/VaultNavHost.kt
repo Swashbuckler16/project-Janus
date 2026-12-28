@@ -120,7 +120,12 @@ fun VaultNavHost(container: AppContainer) {
                 factory = VaultViewModel.factory(
                     repository = container.vaultRepository,
                     passwordGenerator = container.passwordGenerator,
+                    totpGenerator = container.totpGenerator,
+                    backupManager = container.backupManager,
+                    securityAuditor = container.securityAuditor,
                     clipboardManager = container.clipboardManager,
+                    settingsStore = container.settingsStore,
+                    sessionManager = container.sessionManager,
                     isHardwareBacked = container.pinStore.isHardwareProtected()
                 )
             )
