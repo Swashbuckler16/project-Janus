@@ -1,0 +1,2 @@
+project-includes = ["**/*.py"]
+search-path = ["."]
