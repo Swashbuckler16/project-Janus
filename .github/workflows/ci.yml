@@ -29,7 +29,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run Multi-Module & Multi-Flavor Unit Tests
-        run: ./gradlew :core:security:testDebugUnitTest :core:defense:testDebugUnitTest :app:testProdDebugUnitTest :app:testLabDebugUnitTest --continue --stacktrace
+        run: ./gradlew :core:security:testDebugUnitTest :core:defense:testDebugUnitTest :core:vault:testDebugUnitTest :app:testProdDebugUnitTest :app:testLabDebugUnitTest --continue --stacktrace
 
       - name: Assemble Prod & Lab Debug APKs
         run: ./gradlew :app:assembleProdDebug :app:assembleLabDebug --stacktrace

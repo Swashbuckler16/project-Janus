@@ -16,6 +16,7 @@ import com.atharva.securevault.ui.lock.LockViewModel
 import com.atharva.securevault.ui.setup.PinSetupScreen
 import com.atharva.securevault.ui.setup.PinSetupViewModel
 import com.atharva.securevault.ui.vault.VaultHomeScreen
+import com.atharva.securevault.ui.vault.VaultViewModel
 
 object VaultRoutes {
     const val ONBOARDING_SETUP = "onboarding_setup"
@@ -57,6 +58,18 @@ fun VaultNavHost(container: AppContainer) {
         }
     }
 
+    fun unlockVaultAndNavigateHome(popUpToRoute: String? = null) {
+        container.vaultRepository.unlockVault()
+        container.sessionManager.unlock()
+        navController.navigate(VaultRoutes.HOME) {
+            if (popUpToRoute != null) {
+                popUpTo(popUpToRoute) { inclusive = true }
+            } else {
+                popUpTo(0) { inclusive = true }
+            }
+        }
+    }
+
     NavHost(
         navController = navController,
         startDestination = startDestination
@@ -69,10 +82,7 @@ fun VaultNavHost(container: AppContainer) {
                 viewModel = setupViewModel,
                 isChangeFlow = false,
                 onCompleted = {
-                    container.sessionManager.unlock()
-                    navController.navigate(VaultRoutes.HOME) {
-                        popUpTo(VaultRoutes.ONBOARDING_SETUP) { inclusive = true }
-                    }
+                    unlockVaultAndNavigateHome(VaultRoutes.ONBOARDING_SETUP)
                 }
             )
         }
@@ -89,10 +99,7 @@ fun VaultNavHost(container: AppContainer) {
                 isLabAvailable = container.labBridge.isLabAvailable,
                 onUnlocked = {
                     container.labBridge.clearLabSession()
-                    container.sessionManager.unlock()
-                    navController.navigate(VaultRoutes.HOME) {
-                        popUpTo(VaultRoutes.LOCK) { inclusive = true }
-                    }
+                    unlockVaultAndNavigateHome(VaultRoutes.LOCK)
                 },
                 onOpenLab = {
                     if (container.labBridge.isLabAvailable) {
@@ -103,7 +110,16 @@ fun VaultNavHost(container: AppContainer) {
         }
 
         composable(VaultRoutes.HOME) {
+            val vaultViewModel: VaultViewModel = viewModel(
+                factory = VaultViewModel.factory(
+                    repository = container.vaultRepository,
+                    passwordGenerator = container.passwordGenerator,
+                    clipboardManager = container.clipboardManager,
+                    isHardwareBacked = container.pinStore.isHardwareProtected()
+                )
+            )
             VaultHomeScreen(
+                viewModel = vaultViewModel,
                 onChangePin = {
                     navController.navigate(VaultRoutes.CHANGE_PIN)
                 },
@@ -136,10 +152,7 @@ fun VaultNavHost(container: AppContainer) {
             navGraphBuilder = this,
             navController = navController,
             onViewVaultAfterCompromise = {
-                container.sessionManager.unlock()
-                navController.navigate(VaultRoutes.HOME) {
-                    popUpTo(0) { inclusive = true }
-                }
+                unlockVaultAndNavigateHome()
             },
             onLockVault = {
                 container.sessionManager.lock()

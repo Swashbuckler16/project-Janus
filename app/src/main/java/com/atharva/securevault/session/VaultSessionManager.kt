@@ -14,7 +14,8 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 class VaultSessionManager(
     private val clock: DefenseClock = SystemDefenseClock(),
-    initialAutoLockTimeoutMs: Long = DEFAULT_AUTO_LOCK_TIMEOUT_MS
+    initialAutoLockTimeoutMs: Long = DEFAULT_AUTO_LOCK_TIMEOUT_MS,
+    private val onLocked: () -> Unit = {}
 ) : DefaultLifecycleObserver {
 
     companion object {
@@ -38,6 +39,7 @@ class VaultSessionManager(
     fun lock() {
         backgroundedAtMonoMs = null
         _isUnlocked.value = false
+        onLocked()
     }
 
     fun setAutoLockTimeoutMs(timeoutMs: Long) {
@@ -55,6 +57,7 @@ class VaultSessionManager(
         backgroundedAtMonoMs = null
         if (_isUnlocked.value && (clock.elapsedRealtimeMs() - bgTime) >= autoLockTimeoutMs) {
             _isUnlocked.value = false
+            onLocked()
         }
     }
 }

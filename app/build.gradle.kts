@@ -66,6 +66,7 @@ dependencies {
 
     implementation(project(":core:security"))
     implementation(project(":core:defense"))
+    implementation(project(":core:vault"))
 
     // Embedded NanoHTTPD verification server is strictly isolated to the 'lab' flavor.
     "labImplementation"(project(":core:network"))
