@@ -41,6 +41,7 @@ data class VaultUiState(
     val trashedItems: List<VaultItem> = emptyList(),
     val totalCount: Int = 0,
     val favoriteCount: Int = 0,
+    val totpCount: Int = 0,
     val countsByCategory: Map<VaultCategory, Int> = emptyMap(),
     val selectedCategory: VaultCategory? = null,
     val favoritesOnly: Boolean = false,
@@ -134,6 +135,7 @@ class VaultViewModel(
                     trashedItems = trashed,
                     totalCount = allItems.size,
                     favoriteCount = allItems.count { it.isFavorite },
+                    totpCount = allItems.count { it.secondarySecret.isNotBlank() && totpGenerator.isValidTotpInput(it.secondarySecret) },
                     countsByCategory = counts,
                     selectedCategory = criteria.category,
                     favoritesOnly = criteria.favoritesOnly,
@@ -260,10 +262,10 @@ class VaultViewModel(
             passwordGenerator.estimateEntropyBits(password)
     }
 
-    fun isTotpSecret(secret: String): Boolean = totpGenerator.isValidBase32Secret(secret)
+    fun isTotpSecret(secret: String): Boolean = totpGenerator.isValidTotpInput(secret)
 
     fun generateTotp(secret: String, timestampMs: Long = System.currentTimeMillis()): TotpCode? {
-        return totpGenerator.generate(secret, timestampMs)
+        return totpGenerator.generateFromInput(secret, timestampMs)
     }
 
     fun prepareEncryptedExport(

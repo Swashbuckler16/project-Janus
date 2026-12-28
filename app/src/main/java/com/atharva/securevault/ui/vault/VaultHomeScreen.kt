@@ -1,5 +1,10 @@
 package com.atharva.securevault.ui.vault
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.view.autofill.AutofillManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -48,6 +53,7 @@ import java.util.Locale
 fun VaultHomeScreen(
     viewModel: VaultViewModel,
     biometricController: BiometricPromptController,
+    onOpenAuthenticator: () -> Unit,
     onChangePin: () -> Unit,
     onLock: () -> Unit
 ) {
@@ -57,6 +63,15 @@ fun VaultHomeScreen(
     val context = LocalContext.current
     val activity = context as? FragmentActivity
     val snackbarHostState = remember { SnackbarHostState() }
+    val autofillSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+    val autofillEnabled = remember(context, uiState.totalCount) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val mgr = context.getSystemService(AutofillManager::class.java)
+            mgr?.hasEnabledAutofillServices() == true
+        } else {
+            false
+        }
+    }
 
     var inspectingItem by remember { mutableStateOf<VaultItem?>(null) }
     var editingItem by remember { mutableStateOf<VaultItem?>(null) }
@@ -197,6 +212,31 @@ fun VaultHomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // 2FA Authenticator Hub Quick Button
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(SlateSurface)
+                            .border(1.dp, SlateHighlight, RoundedCornerShape(20.dp))
+                            .clickable { onOpenAuthenticator() }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.QrCode2,
+                            contentDescription = "2FA Authenticator",
+                            tint = AmberLight,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (uiState.totpCount > 0) "2FA (${uiState.totpCount})" else "2FA",
+                            color = WarmIvory,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
@@ -467,6 +507,8 @@ fun VaultHomeScreen(
             autoLockOption = uiState.autoLockOption,
             biometricAvailable = biometricAvailable && activity != null,
             biometricEnabled = biometricEnabled,
+            autofillSupported = autofillSupported,
+            autofillEnabled = autofillEnabled,
             isBackupBusy = uiState.isBackupBusy,
             trashCount = uiState.trashedItems.size,
             onSelectAutoLock = viewModel::setAutoLockOption,
@@ -480,6 +522,16 @@ fun VaultHomeScreen(
                             viewModel.notifyMessage(msg)
                         }
                     }
+                }
+            },
+            onOpenAutofillSettings = {
+                showSettingsDialog = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val intent = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
+                        data = Uri.parse("package:${context.packageName}")
+                    }
+                    runCatching { context.startActivity(intent) }
+                        .onFailure { viewModel.notifyMessage("Open Android Settings → Passwords & Autofill") }
                 }
             },
             onOpenTrash = {

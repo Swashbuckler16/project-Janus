@@ -8,11 +8,13 @@ import kotlin.math.pow
 data class TotpCode(
     val code: String,
     val remainingSeconds: Int,
-    val periodSeconds: Int
+    val periodSeconds: Int,
+    val algorithmLabel: String = "SHA1"
 )
 
 /**
- * Pure-Kotlin RFC 6238 (TOTP) & RFC 4226 (HOTP) generator with RFC 4648 Base32 decoding.
+ * Pure-Kotlin RFC 6238 (TOTP) & RFC 4226 (HOTP) generator with RFC 4648 Base32 decoding
+ * and full `otpauth://totp/...` URI support (SHA1 / SHA256 / SHA512, 6 or 8 digits).
  */
 class TotpGenerator {
 
@@ -32,6 +34,37 @@ class TotpGenerator {
     }
 
     /**
+     * Returns true if [input] is either a raw Base32 secret or a valid `otpauth://totp/...` URI.
+     */
+    fun isValidTotpInput(input: String): Boolean {
+        if (OtpAuthUriParser.isOtpAuthUri(input)) {
+            return OtpAuthUriParser.parse(input) != null
+        }
+        return isValidBase32Secret(input)
+    }
+
+    /**
+     * Generates a TOTP code from either a raw Base32 secret or an `otpauth://totp/...` URI.
+     */
+    fun generateFromInput(
+        secretOrUri: String,
+        timestampMs: Long = System.currentTimeMillis()
+    ): TotpCode? {
+        if (OtpAuthUriParser.isOtpAuthUri(secretOrUri)) {
+            val cfg = OtpAuthUriParser.parse(secretOrUri) ?: return null
+            return generate(
+                base32Secret = cfg.secret,
+                timestampMs = timestampMs,
+                periodSeconds = cfg.periodSeconds,
+                digits = cfg.digits,
+                hmacAlgorithm = cfg.algorithm,
+                algorithmLabel = cfg.algorithmLabel
+            )
+        }
+        return generate(secretOrUri, timestampMs)
+    }
+
+    /**
      * Generates a TOTP code for [base32Secret] at [timestampMs].
      * Returns null if [base32Secret] is not valid Base32.
      */
@@ -40,7 +73,12 @@ class TotpGenerator {
         timestampMs: Long = System.currentTimeMillis(),
         periodSeconds: Int = DEFAULT_PERIOD_SECONDS,
         digits: Int = DEFAULT_DIGITS,
-        hmacAlgorithm: String = "HmacSHA1"
+        hmacAlgorithm: String = "HmacSHA1",
+        algorithmLabel: String = when (hmacAlgorithm) {
+            "HmacSHA256" -> "SHA256"
+            "HmacSHA512" -> "SHA512"
+            else -> "SHA1"
+        }
     ): TotpCode? {
         val keyBytes = decodeBase32(base32Secret) ?: return null
         if (keyBytes.isEmpty()) return null
@@ -55,7 +93,8 @@ class TotpGenerator {
         return TotpCode(
             code = code,
             remainingSeconds = remaining,
-            periodSeconds = periodSeconds
+            periodSeconds = periodSeconds,
+            algorithmLabel = algorithmLabel
         )
     }
 

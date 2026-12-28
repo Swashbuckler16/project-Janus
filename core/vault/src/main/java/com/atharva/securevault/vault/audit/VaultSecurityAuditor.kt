@@ -90,7 +90,7 @@ class VaultSecurityAuditor(
                 )
             }
 
-            val has2fa = item.secondarySecret.isNotBlank() || totpGenerator.isValidBase32Secret(item.secondarySecret)
+            val has2fa = item.secondarySecret.isNotBlank() || totpGenerator.isValidTotpInput(item.secondarySecret)
             if (!has2fa) {
                 missing2faCount++
                 findings.add(

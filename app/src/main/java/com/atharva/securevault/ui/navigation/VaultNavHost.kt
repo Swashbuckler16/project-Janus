@@ -11,6 +11,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.atharva.securevault.di.AppContainer
 import com.atharva.securevault.lab.LabRoutes
+import com.atharva.securevault.ui.authenticator.AuthenticatorScreen
 import com.atharva.securevault.ui.lock.LockScreen
 import com.atharva.securevault.ui.lock.LockViewModel
 import com.atharva.securevault.ui.setup.PinSetupScreen
@@ -23,6 +24,7 @@ object VaultRoutes {
     const val CHANGE_PIN = "change_pin"
     const val LOCK = "lock"
     const val HOME = "home"
+    const val AUTHENTICATOR = "authenticator"
 }
 
 @Composable
@@ -42,7 +44,10 @@ fun VaultNavHost(container: AppContainer) {
     // Automatically return to lock screen when background auto-lock triggers
     LaunchedEffect(isUnlocked) {
         val currentRoute = navController.currentBackStackEntry?.destination?.route
-        if (!isUnlocked && (currentRoute == VaultRoutes.HOME || currentRoute == VaultRoutes.CHANGE_PIN)) {
+        if (!isUnlocked && (currentRoute == VaultRoutes.HOME ||
+                currentRoute == VaultRoutes.CHANGE_PIN ||
+                currentRoute == VaultRoutes.AUTHENTICATOR)
+        ) {
             navController.navigate(VaultRoutes.LOCK) {
                 popUpTo(0) { inclusive = true }
             }
@@ -132,6 +137,9 @@ fun VaultNavHost(container: AppContainer) {
             VaultHomeScreen(
                 viewModel = vaultViewModel,
                 biometricController = container.biometricController,
+                onOpenAuthenticator = {
+                    navController.navigate(VaultRoutes.AUTHENTICATOR)
+                },
                 onChangePin = {
                     navController.navigate(VaultRoutes.CHANGE_PIN)
                 },
@@ -142,6 +150,26 @@ fun VaultNavHost(container: AppContainer) {
                         popUpTo(0) { inclusive = true }
                     }
                 }
+            )
+        }
+
+        composable(VaultRoutes.AUTHENTICATOR) {
+            val vaultViewModel: VaultViewModel = viewModel(
+                factory = VaultViewModel.factory(
+                    repository = container.vaultRepository,
+                    passwordGenerator = container.passwordGenerator,
+                    totpGenerator = container.totpGenerator,
+                    backupManager = container.backupManager,
+                    securityAuditor = container.securityAuditor,
+                    clipboardManager = container.clipboardManager,
+                    settingsStore = container.settingsStore,
+                    sessionManager = container.sessionManager,
+                    isHardwareBacked = container.pinStore.isHardwareProtected()
+                )
+            )
+            AuthenticatorScreen(
+                viewModel = vaultViewModel,
+                onBack = { navController.popBackStack() }
             )
         }
 

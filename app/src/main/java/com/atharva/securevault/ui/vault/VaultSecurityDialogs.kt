@@ -236,10 +236,13 @@ fun VaultSettingsDialog(
     autoLockOption: AutoLockOption,
     biometricAvailable: Boolean,
     biometricEnabled: Boolean,
+    autofillSupported: Boolean,
+    autofillEnabled: Boolean,
     isBackupBusy: Boolean,
     trashCount: Int,
     onSelectAutoLock: (AutoLockOption) -> Unit,
     onToggleBiometrics: () -> Unit,
+    onOpenAutofillSettings: () -> Unit,
     onOpenTrash: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
@@ -316,6 +319,16 @@ fun VaultSettingsDialog(
                         title = if (biometricEnabled) "Biometric Unlock: Enabled" else "Enable Biometric Unlock",
                         subtitle = "Keystore CryptoObject (Class 3 Strong)",
                         onClick = onToggleBiometrics
+                    )
+                }
+
+                // Android System Autofill Service
+                if (autofillSupported) {
+                    SettingsActionRow(
+                        icon = Icons.Outlined.AutoFixHigh,
+                        title = if (autofillEnabled) "System Autofill: Active" else "Enable System Autofill",
+                        subtitle = "Autofill saved logins in apps & browsers",
+                        onClick = onOpenAutofillSettings
                     )
                 }
 
