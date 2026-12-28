@@ -1,10 +1,14 @@
 {
-  "extraPaths": [
-    "Python attack controller/Attack-Controller"
-  ],
   "include": [
     "Python attack controller/Attack-Controller"
   ],
-  "pythonVersion": "3.11",
+  "executionEnvironments": [
+    {
+      "root": "Python attack controller/Attack-Controller",
+      "extraPaths": [
+        "Python attack controller/Attack-Controller"
+      ]
+    }
+  ],
   "typeCheckingMode": "basic"
 }
