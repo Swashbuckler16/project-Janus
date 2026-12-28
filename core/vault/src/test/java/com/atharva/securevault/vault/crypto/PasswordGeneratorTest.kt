@@ -42,4 +42,16 @@ class PasswordGeneratorTest {
     fun evaluateStrength_classifiesWeakPasswords() {
         assertEquals(PasswordStrength.WEAK, generator.evaluateStrength("1234"))
     }
+
+    @Test
+    fun generatePassphrase_producesDicewareFormatWithConfiguredWords() {
+        val phrase1 = generator.generatePassphrase(wordCount = 4, separator = "-", capitalize = true, includeNumber = true)
+        val phrase2 = generator.generatePassphrase(wordCount = 4, separator = "-", capitalize = true, includeNumber = true)
+
+        val parts = phrase1.split("-")
+        assertEquals(5, parts.size) // 4 words + 2-digit number
+        assertTrue(parts.last().all { it.isDigit() })
+        assertTrue(parts.first()[0].isUpperCase())
+        assertNotEquals(phrase1, phrase2)
+    }
 }

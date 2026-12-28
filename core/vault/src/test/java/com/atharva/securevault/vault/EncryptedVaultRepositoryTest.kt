@@ -120,4 +120,68 @@ class EncryptedVaultRepositoryTest {
         assertTrue(repo.items.value.isEmpty())
         assertEquals(0, store.count())
     }
+
+    @Test
+    fun updatingLoginPassword_automaticallyArchivesPasswordHistory() {
+        val store = InMemoryRecordStore()
+        val repo = EncryptedVaultRepository(VaultCryptoEngine(FakeKeyWrapper(), InMemoryDekStorage()), store)
+        repo.unlockVault()
+
+        val initial = repo.saveItem(
+            VaultItem(category = VaultCategory.PASSWORD, title = "Gmail", secret = "OldPass#111")
+        )
+        assertTrue(initial.passwordHistory.isEmpty())
+
+        val updated = repo.saveItem(initial.copy(secret = "NewPass#222"))
+        assertEquals(1, updated.passwordHistory.size)
+        assertEquals("OldPass#111", updated.passwordHistory[0].password)
+
+        val updatedAgain = repo.saveItem(updated.copy(secret = "FinalPass#333"))
+        assertEquals(2, updatedAgain.passwordHistory.size)
+        assertEquals("NewPass#222", updatedAgain.passwordHistory[0].password)
+        assertEquals("OldPass#111", updatedAgain.passwordHistory[1].password)
+    }
+
+    @Test
+    fun favoritesAndSoftDeleteTrash_restoreAndAutoPurgeAfter30Days() {
+        val store = InMemoryRecordStore()
+        val repo = EncryptedVaultRepository(VaultCryptoEngine(FakeKeyWrapper(), InMemoryDekStorage()), store)
+        val t0 = 1_700_000_000_000L
+        repo.unlockVault(nowMs = t0)
+
+        val apiKey = repo.saveItem(
+            VaultItem(
+                category = VaultCategory.API_KEY,
+                title = "Stripe Prod",
+                secret = "sk_live_test_123",
+                tags = listOf("prod", "payments")
+            ),
+            nowMs = t0
+        )
+        val identity = repo.saveItem(
+            VaultItem(category = VaultCategory.IDENTITY, title = "Passport", secret = "P9876543"),
+            nowMs = t0 + 1000L
+        )
+
+        // Pin API key to Favorites -> should sort before newer Identity
+        repo.toggleFavorite(apiKey.id)
+        assertEquals(apiKey.id, repo.items.value.first().id)
+
+        // Move Identity to Trash -> removed from active items, present in trashedItems
+        assertTrue(repo.moveToTrash(identity.id, nowMs = t0 + 2000L))
+        assertEquals(1, repo.items.value.size)
+        assertEquals(1, repo.trashedItems.value.size)
+
+        // Restore from Trash
+        assertTrue(repo.restoreFromTrash(identity.id))
+        assertEquals(2, repo.items.value.size)
+        assertTrue(repo.trashedItems.value.isEmpty())
+
+        // Trash again and simulate unlock 31 days later -> auto-purged!
+        assertTrue(repo.moveToTrash(identity.id, nowMs = t0 + 3000L))
+        repo.lockVault()
+        repo.unlockVault(nowMs = t0 + EncryptedVaultRepository.TRASH_RETENTION_MS + 10_000L)
+        assertEquals(1, repo.items.value.size)
+        assertTrue(repo.trashedItems.value.isEmpty())
+    }
 }

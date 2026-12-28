@@ -2,16 +2,23 @@ package com.atharva.securevault.vault.model
 
 import java.util.UUID
 
-enum class VaultCategory(val displayName: String) {
-    PASSWORD("Passwords"),
-    NOTE("Secure Notes"),
-    CARD("Cards")
+enum class VaultCategory(val displayName: String, val shortLabel: String) {
+    PASSWORD("Logins", "Login"),
+    CARD("Cards", "Card"),
+    IDENTITY("Identities", "ID"),
+    API_KEY("API Keys", "API"),
+    NOTE("Notes", "Note")
 }
+
+data class PasswordHistoryEntry(
+    val password: String,
+    val changedAtMs: Long
+)
 
 /**
  * Decrypted in-memory representation of a user's vault entry.
- * All sensitive fields (including title, username, secret, secondarySecret, extraInfo)
- * are encrypted together inside an authenticated AES-256-GCM blob at rest.
+ * All sensitive fields (including title, username, secrets, tags, password history,
+ * favorite flag, and soft-delete timestamp) are encrypted inside an AES-256-GCM blob at rest.
  */
 data class VaultItem(
     val id: String = UUID.randomUUID().toString(),
@@ -21,9 +28,16 @@ data class VaultItem(
     val secret: String = "",
     val secondarySecret: String = "",
     val extraInfo: String = "",
+    val isFavorite: Boolean = false,
+    val tags: List<String> = emptyList(),
+    val passwordHistory: List<PasswordHistoryEntry> = emptyList(),
+    val deletedAtMs: Long? = null,
     val createdAtMs: Long = System.currentTimeMillis(),
     val updatedAtMs: Long = System.currentTimeMillis()
-)
+) {
+    val isTrashed: Boolean
+        get() = deletedAtMs != null
+}
 
 /**
  * Encrypted database row representation.

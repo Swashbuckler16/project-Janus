@@ -19,7 +19,7 @@ enum class PasswordStrength(val label: String) {
 }
 
 /**
- * Cryptographically secure password generator backed by [SecureRandom]
+ * Cryptographically secure password & Diceware-style passphrase generator backed by [SecureRandom]
  * with guaranteed character-class coverage and Fisher-Yates unbiased shuffling.
  */
 class PasswordGenerator(
@@ -30,6 +30,26 @@ class PasswordGenerator(
         private const val LOWERCASE = "abcdefghijkmnopqrstuvwxyz"
         private const val DIGITS = "23456789"
         private const val SYMBOLS = "!@#$%^&*-_=+?"
+
+        // Curated 128-word memorable Diceware-style dictionary (7 bits/word)
+        private val WORDLIST = listOf(
+            "amber", "anchor", "apex", "atlas", "aurora", "badge", "basalt", "beacon",
+            "birch", "bison", "blaze", "boulder", "breeze", "bronze", "canyon", "carbon",
+            "cedar", "cipher", "citadel", "cobalt", "comet", "compass", "copper", "coral",
+            "crater", "crest", "crimson", "crystal", "cypress", "dagger", "delta", "drift",
+            "dusk", "echo", "eclipse", "ember", "emerald", "enigma", "falcon", "fern",
+            "fjord", "flint", "forest", "forge", "fossil", "frost", "galaxy", "garnet",
+            "geyser", "glacier", "granite", "griffin", "harbor", "harvest", "hawk", "hazel",
+            "helium", "horizon", "indigo", "iron", "island", "ivory", "jade", "jaguar",
+            "jasper", "juniper", "kestrel", "keystone", "lagoon", "lantern", "laurel", "lotus",
+            "lunar", "lynx", "magnet", "maple", "marble", "matrix", "meadow", "mercury",
+            "meteor", "mirage", "monarch", "mosaic", "nebula", "nectar", "nickel", "nimbus",
+            "nomad", "north", "nova", "oak", "oasis", "obsidian", "ochre", "onyx",
+            "opal", "orbit", "orchid", "osprey", "otter", "oxide", "panther", "pebble",
+            "phoenix", "pine", "pioneer", "planet", "plasma", "prism", "pulsar", "quartz",
+            "quiver", "raven", "redwood", "reef", "ridge", "river", "ruby", "saffron",
+            "sierra", "silver", "slate", "solar", "spruce", "summit", "timber", "zephyr"
+        )
     }
 
     fun generate(config: PasswordConfig = PasswordConfig()): String {
@@ -44,7 +64,6 @@ class PasswordGenerator(
         val fullPool = enabledPools.joinToString("")
         val chars = CharArray(length)
 
-        // Guarantee at least one character from each enabled class
         var index = 0
         for (pool in enabledPools) {
             if (index < length) {
@@ -52,12 +71,10 @@ class PasswordGenerator(
             }
         }
 
-        // Fill remaining positions from the combined alphabet
         while (index < length) {
             chars[index++] = fullPool[secureRandom.nextInt(fullPool.length)]
         }
 
-        // Unbiased Fisher-Yates shuffle
         for (i in chars.lastIndex downTo 1) {
             val j = secureRandom.nextInt(i + 1)
             val tmp = chars[i]
@@ -66,6 +83,26 @@ class PasswordGenerator(
         }
 
         return String(chars)
+    }
+
+    /**
+     * Generates a memorable Diceware-style passphrase (e.g. `Amber-Falcon-Quartz-Orbit-42`).
+     */
+    fun generatePassphrase(
+        wordCount: Int = 4,
+        separator: String = "-",
+        capitalize: Boolean = true,
+        includeNumber: Boolean = true
+    ): String {
+        val count = wordCount.coerceIn(3, 8)
+        val words = MutableList(count) {
+            val w = WORDLIST[secureRandom.nextInt(WORDLIST.size)]
+            if (capitalize) w.replaceFirstChar { it.uppercase() } else w
+        }
+        if (includeNumber) {
+            words.add((10 + secureRandom.nextInt(90)).toString())
+        }
+        return words.joinToString(separator)
     }
 
     fun estimateEntropyBits(password: String): Double {

@@ -1,6 +1,7 @@
 package com.atharva.securevault.vault.backup
 
 import android.util.Base64
+import com.atharva.securevault.vault.model.PasswordHistoryEntry
 import com.atharva.securevault.vault.model.VaultCategory
 import com.atharva.securevault.vault.model.VaultItem
 import org.json.JSONArray
@@ -155,6 +156,12 @@ class VaultBackupManager(
     private fun serializeItems(items: List<VaultItem>): String {
         val array = JSONArray()
         items.forEach { item ->
+            val tagsArr = JSONArray().apply { item.tags.forEach { put(it) } }
+            val histArr = JSONArray().apply {
+                item.passwordHistory.forEach { h ->
+                    put(JSONObject().put("password", h.password).put("changedAtMs", h.changedAtMs))
+                }
+            }
             array.put(
                 JSONObject().apply {
                     put("id", item.id)
@@ -164,6 +171,10 @@ class VaultBackupManager(
                     put("secret", item.secret)
                     put("secondarySecret", item.secondarySecret)
                     put("extraInfo", item.extraInfo)
+                    put("isFavorite", item.isFavorite)
+                    put("tags", tagsArr)
+                    put("passwordHistory", histArr)
+                    if (item.deletedAtMs != null) put("deletedAtMs", item.deletedAtMs)
                     put("createdAtMs", item.createdAtMs)
                     put("updatedAtMs", item.updatedAtMs)
                 }
@@ -180,6 +191,32 @@ class VaultBackupManager(
                 val obj = array.getJSONObject(i)
                 val category = runCatching { VaultCategory.valueOf(obj.getString("category")) }
                     .getOrDefault(VaultCategory.NOTE)
+                val tags = buildList {
+                    val arr = obj.optJSONArray("tags")
+                    if (arr != null) {
+                        for (j in 0 until arr.length()) {
+                            val t = arr.optString(j, "").trim()
+                            if (t.isNotEmpty()) add(t)
+                        }
+                    }
+                }
+                val history = buildList {
+                    val arr = obj.optJSONArray("passwordHistory")
+                    if (arr != null) {
+                        for (j in 0 until arr.length()) {
+                            val h = arr.optJSONObject(j) ?: continue
+                            val pwd = h.optString("password", "")
+                            if (pwd.isNotEmpty()) {
+                                add(PasswordHistoryEntry(pwd, h.optLong("changedAtMs", 0L)))
+                            }
+                        }
+                    }
+                }
+                val deletedAt = if (obj.has("deletedAtMs") && !obj.isNull("deletedAtMs")) {
+                    obj.optLong("deletedAtMs", 0L).takeIf { it > 0L }
+                } else {
+                    null
+                }
                 add(
                     VaultItem(
                         id = obj.getString("id"),
@@ -189,6 +226,10 @@ class VaultBackupManager(
                         secret = obj.optString("secret", ""),
                         secondarySecret = obj.optString("secondarySecret", ""),
                         extraInfo = obj.optString("extraInfo", ""),
+                        isFavorite = obj.optBoolean("isFavorite", false),
+                        tags = tags,
+                        passwordHistory = history,
+                        deletedAtMs = deletedAt,
                         createdAtMs = obj.optLong("createdAtMs", System.currentTimeMillis()),
                         updatedAtMs = obj.optLong("updatedAtMs", System.currentTimeMillis())
                     )

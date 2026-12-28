@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -33,12 +34,15 @@ import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import com.atharva.securevault.auth.BiometricPromptController
 import com.atharva.securevault.ui.theme.*
+import com.atharva.securevault.vault.crypto.CardUtils
 import com.atharva.securevault.vault.crypto.PasswordStrength
 import com.atharva.securevault.vault.crypto.TotpCode
 import com.atharva.securevault.vault.model.VaultCategory
 import com.atharva.securevault.vault.model.VaultItem
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun VaultHomeScreen(
@@ -53,13 +57,13 @@ fun VaultHomeScreen(
     val context = LocalContext.current
     val activity = context as? FragmentActivity
     val snackbarHostState = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
 
     var inspectingItem by remember { mutableStateOf<VaultItem?>(null) }
     var editingItem by remember { mutableStateOf<VaultItem?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var showHealthDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showTrashDialog by remember { mutableStateOf(false) }
     var showExportPassphraseDialog by remember { mutableStateOf(false) }
     var pendingExportJson by remember { mutableStateOf<String?>(null) }
     var pendingImportJson by remember { mutableStateOf<String?>(null) }
@@ -193,7 +197,6 @@ fun VaultHomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Vault Health Score Pill
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
@@ -218,7 +221,6 @@ fun VaultHomeScreen(
                         )
                     }
 
-                    // Unified Security & Backup Settings
                     IconButton(
                         onClick = { showSettingsDialog = true },
                         modifier = Modifier
@@ -253,49 +255,72 @@ fun VaultHomeScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            // Search Box
-            OutlinedTextField(
-                value = uiState.searchQuery,
-                onValueChange = viewModel::onSearchQueryChange,
+            // Search Box + Sort Toggle
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("Search encrypted items...", color = SlateMuted, fontSize = 14.sp) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = null,
-                        tint = SlateLight,
-                        modifier = Modifier.size(19.dp)
-                    )
-                },
-                trailingIcon = {
-                    if (uiState.searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = "Clear search",
-                                tint = SlateLight,
-                                modifier = Modifier.size(18.dp)
-                            )
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = uiState.searchQuery,
+                    onValueChange = viewModel::onSearchQueryChange,
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Search items or tags...", color = SlateMuted, fontSize = 14.sp) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = null,
+                            tint = SlateLight,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        if (uiState.searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Clear search",
+                                    tint = SlateLight,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = WarmIvory,
-                    unfocusedTextColor = WarmIvory,
-                    focusedBorderColor = AmberPrimary,
-                    unfocusedBorderColor = SlateHighlight,
-                    focusedContainerColor = SlateSurface,
-                    unfocusedContainerColor = SlateSurface
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = WarmIvory,
+                        unfocusedTextColor = WarmIvory,
+                        focusedBorderColor = AmberPrimary,
+                        unfocusedBorderColor = SlateHighlight,
+                        focusedContainerColor = SlateSurface,
+                        unfocusedContainerColor = SlateSurface
+                    )
                 )
-            )
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(SlateSurface)
+                        .border(1.dp, SlateHighlight, RoundedCornerShape(12.dp))
+                        .clickable { viewModel.cycleSortOrder() }
+                        .padding(horizontal = 10.dp, vertical = 14.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = uiState.sortOrder.label,
+                        color = AmberSoft,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Category Filter Chips
+            // Category, Favorites & Trash Filter Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -304,15 +329,29 @@ fun VaultHomeScreen(
             ) {
                 CategoryFilterChip(
                     label = "All (${uiState.totalCount})",
-                    selected = uiState.selectedCategory == null,
+                    selected = uiState.selectedCategory == null && !uiState.favoritesOnly,
                     onClick = { viewModel.onCategorySelected(null) }
                 )
+                if (uiState.favoriteCount > 0) {
+                    CategoryFilterChip(
+                        label = "★ Favorites (${uiState.favoriteCount})",
+                        selected = uiState.favoritesOnly,
+                        onClick = { viewModel.toggleFavoritesFilter() }
+                    )
+                }
                 VaultCategory.entries.forEach { category ->
                     val count = uiState.countsByCategory[category] ?: 0
                     CategoryFilterChip(
                         label = "${category.displayName} ($count)",
                         selected = uiState.selectedCategory == category,
                         onClick = { viewModel.onCategorySelected(category) }
+                    )
+                }
+                if (uiState.trashedItems.isNotEmpty()) {
+                    CategoryFilterChip(
+                        label = "Trash (${uiState.trashedItems.size})",
+                        selected = false,
+                        onClick = { showTrashDialog = true }
                     )
                 }
             }
@@ -348,11 +387,7 @@ fun VaultHomeScreen(
                         }
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
-                            text = if (uiState.totalCount == 0) {
-                                "Your Vault Is Empty"
-                            } else {
-                                "No Matching Items"
-                            },
+                            text = if (uiState.totalCount == 0) "Your Vault Is Empty" else "No Matching Items",
                             color = WarmIvory,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.SemiBold
@@ -360,7 +395,7 @@ fun VaultHomeScreen(
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
                             text = if (uiState.totalCount == 0) {
-                                "Tap + to encrypt a password, secure note, or card with AES-256-GCM."
+                                "Tap + to encrypt logins, cards, IDs, API keys, or notes with AES-256-GCM."
                             } else {
                                 "Try a different search query or category filter."
                             },
@@ -380,12 +415,7 @@ fun VaultHomeScreen(
                             item = item,
                             onClick = { inspectingItem = item },
                             onQuickCopy = {
-                                val label = when (item.category) {
-                                    VaultCategory.PASSWORD -> "Password"
-                                    VaultCategory.NOTE -> "Note"
-                                    VaultCategory.CARD -> "Card number"
-                                }
-                                viewModel.copySecret(label, item.secret)
+                                viewModel.copySecret(primarySecretLabel(item.category), item.secret)
                             }
                         )
                     }
@@ -395,21 +425,23 @@ fun VaultHomeScreen(
     }
 
     // Detail Viewer Dialog
-    inspectingItem?.let { item ->
+    inspectingItem?.let { current ->
+        val latest = uiState.items.firstOrNull { it.id == current.id } ?: current
         VaultItemDetailDialog(
-            item = item,
+            item = latest,
             isTotpSecret = viewModel::isTotpSecret,
             generateTotp = { secret, now -> viewModel.generateTotp(secret, now) },
+            onToggleFavorite = { viewModel.toggleFavorite(latest) },
             onDismiss = { inspectingItem = null },
             onCopy = { label, value -> viewModel.copySecret(label, value) },
             onEdit = {
                 inspectingItem = null
-                editingItem = item
+                editingItem = latest
                 showCreateDialog = true
             },
-            onDelete = {
+            onMoveToTrash = {
                 inspectingItem = null
-                viewModel.deleteItem(item)
+                viewModel.moveToTrash(latest)
             }
         )
     }
@@ -436,6 +468,7 @@ fun VaultHomeScreen(
             biometricAvailable = biometricAvailable && activity != null,
             biometricEnabled = biometricEnabled,
             isBackupBusy = uiState.isBackupBusy,
+            trashCount = uiState.trashedItems.size,
             onSelectAutoLock = viewModel::setAutoLockOption,
             onToggleBiometrics = {
                 if (biometricEnabled) {
@@ -448,6 +481,10 @@ fun VaultHomeScreen(
                         }
                     }
                 }
+            },
+            onOpenTrash = {
+                showSettingsDialog = false
+                showTrashDialog = true
             },
             onExportBackup = {
                 showSettingsDialog = false
@@ -462,6 +499,19 @@ fun VaultHomeScreen(
                 onChangePin()
             },
             onDismiss = { showSettingsDialog = false }
+        )
+    }
+
+    if (showTrashDialog) {
+        VaultTrashDialog(
+            trashedItems = uiState.trashedItems,
+            onRestore = viewModel::restoreFromTrash,
+            onPermanentDelete = viewModel::permanentlyDelete,
+            onEmptyTrash = {
+                viewModel.emptyTrash()
+                showTrashDialog = false
+            },
+            onDismiss = { showTrashDialog = false }
         )
     }
 
@@ -496,6 +546,7 @@ fun VaultHomeScreen(
             existingItem = editingItem,
             defaultCategory = uiState.selectedCategory ?: VaultCategory.PASSWORD,
             onGeneratePassword = { viewModel.generatePassword(16) },
+            onGeneratePassphrase = { viewModel.generatePassphrase(4) },
             onEvaluateStrength = { viewModel.evaluatePasswordStrength(it) },
             onDismiss = {
                 showCreateDialog = false
@@ -508,6 +559,22 @@ fun VaultHomeScreen(
             }
         )
     }
+}
+
+private fun primarySecretLabel(category: VaultCategory): String = when (category) {
+    VaultCategory.PASSWORD -> "Password"
+    VaultCategory.CARD -> "Card Number"
+    VaultCategory.IDENTITY -> "Document Number"
+    VaultCategory.API_KEY -> "API Key / Token"
+    VaultCategory.NOTE -> "Secret Note"
+}
+
+private fun categoryIcon(category: VaultCategory): ImageVector = when (category) {
+    VaultCategory.PASSWORD -> Icons.Outlined.VpnKey
+    VaultCategory.CARD -> Icons.Outlined.CreditCard
+    VaultCategory.IDENTITY -> Icons.Outlined.Badge
+    VaultCategory.API_KEY -> Icons.Outlined.Code
+    VaultCategory.NOTE -> Icons.Outlined.Description
 }
 
 @Composable
@@ -543,19 +610,12 @@ private fun VaultEntryCard(
     onClick: () -> Unit,
     onQuickCopy: () -> Unit
 ) {
-    val icon: ImageVector = when (item.category) {
-        VaultCategory.PASSWORD -> Icons.Outlined.VpnKey
-        VaultCategory.NOTE -> Icons.Outlined.Description
-        VaultCategory.CARD -> Icons.Outlined.CreditCard
-    }
-
     val subtitle = when (item.category) {
         VaultCategory.PASSWORD -> item.username.ifBlank { item.extraInfo.ifBlank { "Encrypted login" } }
+        VaultCategory.CARD -> CardUtils.formatMaskedSummary(item.secret)
+        VaultCategory.IDENTITY -> item.username.ifBlank { item.extraInfo.ifBlank { "Encrypted ID" } }
+        VaultCategory.API_KEY -> item.extraInfo.ifBlank { item.username.ifBlank { "Developer secret" } }
         VaultCategory.NOTE -> item.extraInfo.ifBlank { "Encrypted note" }
-        VaultCategory.CARD -> {
-            val digits = item.secret.filter { it.isDigit() }
-            if (digits.length >= 4) "•••• ${digits.takeLast(4)}" else item.username.ifBlank { "Encrypted card" }
-        }
     }
 
     Box(
@@ -563,7 +623,11 @@ private fun VaultEntryCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(SlateSurface)
-            .border(1.dp, SlateHighlight, RoundedCornerShape(14.dp))
+            .border(
+                1.dp,
+                if (item.isFavorite) AmberBorder else SlateHighlight,
+                RoundedCornerShape(14.dp)
+            )
             .clickable(onClick = onClick)
             .padding(14.dp)
     ) {
@@ -580,7 +644,7 @@ private fun VaultEntryCard(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = icon,
+                    imageVector = categoryIcon(item.category),
                     contentDescription = null,
                     tint = AmberLight,
                     modifier = Modifier.size(20.dp)
@@ -590,14 +654,25 @@ private fun VaultEntryCard(
             Spacer(modifier = Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = item.title,
-                    color = WarmIvory,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (item.isFavorite) {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = "Favorite",
+                            tint = AmberPrimary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
+                    Text(
+                        text = item.title,
+                        color = WarmIvory,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,
@@ -606,6 +681,16 @@ private fun VaultEntryCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (item.tags.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = item.tags.joinToString(" • ") { "#$it" },
+                        color = SlateMuted,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             if (item.secret.isNotBlank()) {
@@ -627,13 +712,14 @@ private fun VaultItemDetailDialog(
     item: VaultItem,
     isTotpSecret: (String) -> Boolean,
     generateTotp: (String, Long) -> TotpCode?,
+    onToggleFavorite: () -> Unit,
     onDismiss: () -> Unit,
     onCopy: (String, String) -> Unit,
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onMoveToTrash: () -> Unit
 ) {
     var revealSecret by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
 
     val hasLiveTotp = item.category == VaultCategory.PASSWORD && isTotpSecret(item.secondarySecret)
     var liveTotp by remember(item.id, item.secondarySecret) {
@@ -649,20 +735,27 @@ private fun VaultItemDetailDialog(
         }
     }
 
-    val secretLabel = when (item.category) {
-        VaultCategory.PASSWORD -> "Password"
-        VaultCategory.NOTE -> "Secret Note"
-        VaultCategory.CARD -> "Card Number"
+    val usernameLabel = when (item.category) {
+        VaultCategory.PASSWORD -> "Username / Email"
+        VaultCategory.CARD -> "Cardholder Name"
+        VaultCategory.IDENTITY -> "Full Name / Holder"
+        VaultCategory.API_KEY -> "Provider / Account"
+        VaultCategory.NOTE -> "Label"
     }
+    val secretLabel = primarySecretLabel(item.category)
     val secondaryLabel = when (item.category) {
         VaultCategory.PASSWORD -> "Recovery / 2FA Code"
-        VaultCategory.NOTE -> "Key / Passphrase"
         VaultCategory.CARD -> "CVV / PIN"
+        VaultCategory.IDENTITY -> "Issue / Expiry Date"
+        VaultCategory.API_KEY -> "Secret Key"
+        VaultCategory.NOTE -> "Key / Passphrase"
     }
     val extraLabel = when (item.category) {
         VaultCategory.PASSWORD -> "Website / Notes"
-        VaultCategory.NOTE -> "Tag / Context"
         VaultCategory.CARD -> "Expiry / Bank"
+        VaultCategory.IDENTITY -> "Issuing Country / Notes"
+        VaultCategory.API_KEY -> "Environment / Endpoint"
+        VaultCategory.NOTE -> "Context"
     }
 
     AlertDialog(
@@ -672,21 +765,34 @@ private fun VaultItemDetailDialog(
         textContentColor = SlateIce,
         shape = RoundedCornerShape(18.dp),
         title = {
-            Column {
-                Text(
-                    text = item.category.displayName.uppercase(),
-                    color = AmberLight,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.sp
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = item.title,
-                    color = WarmIvory,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = item.category.displayName.uppercase(),
+                        color = AmberLight,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 1.sp
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = item.title,
+                        color = WarmIvory,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                IconButton(onClick = onToggleFavorite) {
+                    Icon(
+                        imageVector = if (item.isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                        contentDescription = "Toggle Favorite",
+                        tint = if (item.isFavorite) AmberPrimary else SlateLight
+                    )
+                }
             }
         },
         text = {
@@ -696,11 +802,39 @@ private fun VaultItemDetailDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (item.category == VaultCategory.CARD && item.secret.isNotBlank()) {
+                    val network = CardUtils.detectNetwork(item.secret)
+                    val luhnValid = CardUtils.isValidLuhn(item.secret)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = network.displayName,
+                            color = AmberSoft,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(AmberDeep)
+                                .border(1.dp, AmberBorder, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                        Text(
+                            text = if (luhnValid) "Luhn Valid" else "Luhn Unverified",
+                            color = if (luhnValid) AmberSoft else WarmCoral,
+                            fontSize = 11.sp,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(SlateDark)
+                                .border(1.dp, SlateHighlight, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+
                 if (item.username.isNotBlank()) {
                     DetailField(
-                        label = if (item.category == VaultCategory.CARD) "Cardholder" else "Username / Email",
+                        label = usernameLabel,
                         value = item.username,
-                        onCopy = { onCopy("Username", item.username) }
+                        onCopy = { onCopy(usernameLabel, item.username) }
                     )
                 }
 
@@ -801,45 +935,110 @@ private fun VaultItemDetailDialog(
                     )
                 }
 
-                if (confirmDelete) {
-                    Text(
-                        text = "Permanently wipe this encrypted record?",
-                        color = WarmCoral,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                if (item.tags.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        item.tags.forEach { tag ->
+                            Text(
+                                text = "#$tag",
+                                color = SlateIce,
+                                fontSize = 11.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(SlateDark)
+                                    .border(1.dp, SlateHighlight, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (item.passwordHistory.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(SlateDark)
+                            .border(1.dp, SlateHighlight, RoundedCornerShape(10.dp))
+                            .clickable { showHistory = !showHistory }
+                            .padding(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Password History (${item.passwordHistory.size})",
+                                color = AmberSoft,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Icon(
+                                imageVector = if (showHistory) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                contentDescription = null,
+                                tint = SlateLight,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        if (showHistory) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            val fmt = remember { SimpleDateFormat("MMM dd, HH:mm", Locale.US) }
+                            item.passwordHistory.forEach { entry ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (revealSecret) entry.password else "••••••••",
+                                            color = WarmIvory,
+                                            fontSize = 12.sp,
+                                            fontFamily = FontFamily.Monospace
+                                        )
+                                        Text(
+                                            text = "Changed ${fmt.format(Date(entry.changedAtMs))}",
+                                            color = SlateMuted,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onCopy("Previous Password", entry.password) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.ContentCopy,
+                                            contentDescription = "Copy historical password",
+                                            tint = AmberLight,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         },
         confirmButton = {
-            if (confirmDelete) {
-                Button(
-                    onClick = onDelete,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = WarmCoral,
-                        contentColor = SlateDeep
-                    )
-                ) {
-                    Text("Confirm Delete", fontWeight = FontWeight.SemiBold)
-                }
-            } else {
-                Button(
-                    onClick = onEdit,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AmberPrimary,
-                        contentColor = SlateDeep
-                    )
-                ) {
-                    Text("Edit", fontWeight = FontWeight.SemiBold)
-                }
+            Button(
+                onClick = onEdit,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AmberPrimary,
+                    contentColor = SlateDeep
+                )
+            ) {
+                Text("Edit", fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!confirmDelete) {
-                    TextButton(onClick = { confirmDelete = true }) {
-                        Text("Delete", color = WarmCoral)
-                    }
+                TextButton(onClick = onMoveToTrash) {
+                    Text("Trash", color = WarmCoral)
                 }
                 TextButton(onClick = onDismiss) {
                     Text("Close", color = SlateLight)
@@ -899,6 +1098,7 @@ private fun VaultItemEditorDialog(
     existingItem: VaultItem?,
     defaultCategory: VaultCategory,
     onGeneratePassword: () -> String,
+    onGeneratePassphrase: () -> String,
     onEvaluateStrength: (String) -> Pair<PasswordStrength, Double>,
     onDismiss: () -> Unit,
     onSave: (VaultItem) -> Unit
@@ -909,6 +1109,8 @@ private fun VaultItemEditorDialog(
     var secret by remember { mutableStateOf(existingItem?.secret ?: "") }
     var secondarySecret by remember { mutableStateOf(existingItem?.secondarySecret ?: "") }
     var extraInfo by remember { mutableStateOf(existingItem?.extraInfo ?: "") }
+    var tagsInput by remember { mutableStateOf(existingItem?.tags?.joinToString(", ") ?: "") }
+    var isFavorite by remember { mutableStateOf(existingItem?.isFavorite ?: false) }
     var showSecret by remember { mutableStateOf(false) }
 
     val (strength, entropyBits) = remember(secret, category) {
@@ -935,12 +1137,25 @@ private fun VaultItemEditorDialog(
         containerColor = SlateSurface,
         shape = RoundedCornerShape(18.dp),
         title = {
-            Text(
-                text = if (existingItem == null) "New Encrypted Item" else "Edit Vault Item",
-                color = WarmIvory,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.SemiBold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (existingItem == null) "New Encrypted Item" else "Edit Vault Item",
+                    color = WarmIvory,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                IconButton(onClick = { isFavorite = !isFavorite }) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                        contentDescription = "Favorite",
+                        tint = if (isFavorite) AmberPrimary else SlateLight
+                    )
+                }
+            }
         },
         text = {
             Column(
@@ -949,16 +1164,16 @@ private fun VaultItemEditorDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Category selector
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     VaultCategory.entries.forEach { cat ->
                         val selected = category == cat
                         Box(
                             modifier = Modifier
-                                .weight(1f)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (selected) AmberSurface else SlateDark)
                                 .border(
@@ -967,15 +1182,11 @@ private fun VaultItemEditorDialog(
                                     RoundedCornerShape(10.dp)
                                 )
                                 .clickable { category = cat }
-                                .padding(vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = when (cat) {
-                                    VaultCategory.PASSWORD -> "Login"
-                                    VaultCategory.NOTE -> "Note"
-                                    VaultCategory.CARD -> "Card"
-                                },
+                                text = cat.shortLabel,
                                 color = if (selected) AmberSoft else SlateLight,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -998,7 +1209,14 @@ private fun VaultItemEditorDialog(
                         value = username,
                         onValueChange = { username = it },
                         label = {
-                            Text(if (category == VaultCategory.CARD) "Cardholder Name" else "Username / Email")
+                            Text(
+                                when (category) {
+                                    VaultCategory.CARD -> "Cardholder Name"
+                                    VaultCategory.IDENTITY -> "Full Name / Holder"
+                                    VaultCategory.API_KEY -> "Provider (AWS, OpenAI, Stripe...)"
+                                    else -> "Username / Email"
+                                }
+                            )
                         },
                         singleLine = true,
                         colors = fieldColors,
@@ -1009,15 +1227,7 @@ private fun VaultItemEditorDialog(
                 OutlinedTextField(
                     value = secret,
                     onValueChange = { secret = it },
-                    label = {
-                        Text(
-                            when (category) {
-                                VaultCategory.PASSWORD -> "Password"
-                                VaultCategory.NOTE -> "Secret Note Content"
-                                VaultCategory.CARD -> "Card Number"
-                            }
-                        )
-                    },
+                    label = { Text(primarySecretLabel(category)) },
                     singleLine = category != VaultCategory.NOTE,
                     maxLines = if (category == VaultCategory.NOTE) 5 else 1,
                     visualTransformation = if (showSecret || category == VaultCategory.NOTE) {
@@ -1040,46 +1250,63 @@ private fun VaultItemEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                if (category == VaultCategory.CARD && secret.length >= 4) {
+                    val network = CardUtils.detectNetwork(secret)
+                    val luhn = CardUtils.isValidLuhn(secret)
+                    Text(
+                        text = "${network.displayName} • ${if (luhn) "Valid Luhn checksum" else "Enter full valid card number"}",
+                        color = if (luhn) AmberSoft else SlateLight,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
                 if (category == VaultCategory.PASSWORD) {
+                    if (strength != null) {
+                        Text(
+                            text = "${strength.label} (${entropyBits.toInt()} bits)",
+                            color = when (strength) {
+                                PasswordStrength.WEAK -> WarmCoral
+                                PasswordStrength.FAIR -> AmberLight
+                                PasswordStrength.STRONG, PasswordStrength.VERY_STRONG -> AmberSoft
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (strength != null) {
-                            Text(
-                                text = "${strength.label} (${entropyBits.toInt()} bits)",
-                                color = when (strength) {
-                                    PasswordStrength.WEAK -> WarmCoral
-                                    PasswordStrength.FAIR -> AmberLight
-                                    PasswordStrength.STRONG, PasswordStrength.VERY_STRONG -> AmberSoft
-                                },
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        } else {
-                            Spacer(modifier = Modifier.width(1.dp))
-                        }
-
                         OutlinedButton(
                             onClick = {
                                 secret = onGeneratePassword()
                                 showSecret = true
                             },
+                            modifier = Modifier.weight(1f),
                             border = BorderStroke(1.dp, AmberBorder),
                             colors = ButtonDefaults.outlinedButtonColors(
                                 containerColor = AmberDeep,
                                 contentColor = AmberSoft
                             ),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text("Generate 16-char", fontSize = 11.sp)
+                            Text("16-char Random", fontSize = 11.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                secret = onGeneratePassphrase()
+                                showSecret = true
+                            },
+                            modifier = Modifier.weight(1f),
+                            border = BorderStroke(1.dp, SlateHighlight),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = SlateDark,
+                                contentColor = SlateIce
+                            ),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text("Diceware Words", fontSize = 11.sp)
                         }
                     }
                 }
@@ -1090,9 +1317,11 @@ private fun VaultItemEditorDialog(
                     label = {
                         Text(
                             when (category) {
-                                VaultCategory.PASSWORD -> "2FA / Recovery Code (optional)"
-                                VaultCategory.NOTE -> "Passphrase / Key (optional)"
+                                VaultCategory.PASSWORD -> "2FA TOTP Base32 Secret / Recovery"
                                 VaultCategory.CARD -> "CVV / PIN"
+                                VaultCategory.IDENTITY -> "Issue / Expiry Date"
+                                VaultCategory.API_KEY -> "Secret Key (optional)"
+                                VaultCategory.NOTE -> "Passphrase / Key (optional)"
                             }
                         )
                     },
@@ -1108,11 +1337,22 @@ private fun VaultItemEditorDialog(
                         Text(
                             when (category) {
                                 VaultCategory.PASSWORD -> "Website URL / Notes"
-                                VaultCategory.NOTE -> "Tag / Category"
                                 VaultCategory.CARD -> "Expiry (MM/YY) / Bank"
+                                VaultCategory.IDENTITY -> "Issuing Country / Authority"
+                                VaultCategory.API_KEY -> "Environment (Prod/Dev) & Endpoint"
+                                VaultCategory.NOTE -> "Context / Summary"
                             }
                         )
                     },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = tagsInput,
+                    onValueChange = { tagsInput = it },
+                    label = { Text("Tags (comma separated, e.g. work, finance)") },
                     singleLine = true,
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth()
@@ -1122,20 +1362,25 @@ private fun VaultItemEditorDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    val parsedTags = tagsInput.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinct()
                     val item = existingItem?.copy(
                         category = category,
                         title = title,
                         username = username,
                         secret = secret,
                         secondarySecret = secondarySecret,
-                        extraInfo = extraInfo
+                        extraInfo = extraInfo,
+                        isFavorite = isFavorite,
+                        tags = parsedTags
                     ) ?: VaultItem(
                         category = category,
                         title = title,
                         username = username,
                         secret = secret,
                         secondarySecret = secondarySecret,
-                        extraInfo = extraInfo
+                        extraInfo = extraInfo,
+                        isFavorite = isFavorite,
+                        tags = parsedTags
                     )
                     onSave(item)
                 },

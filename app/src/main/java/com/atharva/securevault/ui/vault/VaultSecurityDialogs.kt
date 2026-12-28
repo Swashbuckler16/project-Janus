@@ -237,8 +237,10 @@ fun VaultSettingsDialog(
     biometricAvailable: Boolean,
     biometricEnabled: Boolean,
     isBackupBusy: Boolean,
+    trashCount: Int,
     onSelectAutoLock: (AutoLockOption) -> Unit,
     onToggleBiometrics: () -> Unit,
+    onOpenTrash: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
     onChangePin: () -> Unit,
@@ -323,6 +325,14 @@ fun VaultSettingsDialog(
                     title = "Change Vault PIN",
                     subtitle = "Re-derive PBKDF2-HMAC-SHA256 (100k rounds)",
                     onClick = onChangePin
+                )
+
+                // Encrypted Trash Bin
+                SettingsActionRow(
+                    icon = Icons.Outlined.DeleteOutline,
+                    title = "Trash Bin ($trashCount)",
+                    subtitle = "Recover deleted items within 30 days or wipe",
+                    onClick = onOpenTrash
                 )
 
                 HorizontalDivider(color = OutlineVariantDark)
@@ -503,6 +513,126 @@ fun BackupPassphraseDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Cancel", color = SlateLight)
+            }
+        }
+    )
+}
+
+@Composable
+fun VaultTrashDialog(
+    trashedItems: List<VaultItem>,
+    onRestore: (VaultItem) -> Unit,
+    onPermanentDelete: (VaultItem) -> Unit,
+    onEmptyTrash: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SlateSurface,
+        shape = RoundedCornerShape(18.dp),
+        title = {
+            Column {
+                Text(
+                    text = "30-DAY RECOVERY BIN",
+                    color = AmberLight,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.sp
+                )
+                Text(
+                    text = "Trash (${trashedItems.size})",
+                    color = WarmIvory,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        },
+        text = {
+            if (trashedItems.isEmpty()) {
+                Text(
+                    text = "Trash is empty. Deleted vault items stay encrypted here for 30 days before auto-purge.",
+                    color = SlateLight,
+                    fontSize = 13.sp
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    trashedItems.forEach { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(SlateDark)
+                                .border(1.dp, SlateHighlight, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.title,
+                                    color = WarmIvory,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = item.category.displayName,
+                                    color = SlateMuted,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            IconButton(
+                                onClick = { onRestore(item) },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.RestoreFromTrash,
+                                    contentDescription = "Restore",
+                                    tint = AmberLight,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { onPermanentDelete(item) },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.DeleteForever,
+                                    contentDescription = "Delete Forever",
+                                    tint = WarmCoral,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (trashedItems.isNotEmpty()) {
+                Button(
+                    onClick = onEmptyTrash,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = WarmCoral,
+                        contentColor = SlateDeep
+                    )
+                ) {
+                    Text("Empty Trash", fontWeight = FontWeight.SemiBold)
+                }
+            } else {
+                TextButton(onClick = onDismiss) {
+                    Text("Close", color = AmberLight, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        },
+        dismissButton = {
+            if (trashedItems.isNotEmpty()) {
+                TextButton(onClick = onDismiss) {
+                    Text("Close", color = SlateLight)
+                }
             }
         }
     )

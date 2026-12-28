@@ -30,16 +30,33 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+enum class VaultSortOrder(val label: String) {
+    FAVORITES_RECENT("Recent"),
+    NAME_ASC("A–Z"),
+    CATEGORY("Type")
+}
+
 data class VaultUiState(
     val items: List<VaultItem> = emptyList(),
+    val trashedItems: List<VaultItem> = emptyList(),
     val totalCount: Int = 0,
+    val favoriteCount: Int = 0,
     val countsByCategory: Map<VaultCategory, Int> = emptyMap(),
     val selectedCategory: VaultCategory? = null,
+    val favoritesOnly: Boolean = false,
+    val sortOrder: VaultSortOrder = VaultSortOrder.FAVORITES_RECENT,
     val searchQuery: String = "",
     val isHardwareBacked: Boolean = false,
     val securityReport: VaultSecurityReport = VaultSecurityReport(100, 0, 0, 0, 0, emptyList()),
     val autoLockOption: AutoLockOption = AutoLockOption.SECONDS_30,
     val isBackupBusy: Boolean = false
+)
+
+private data class FilterCriteria(
+    val query: String,
+    val category: VaultCategory?,
+    val favoritesOnly: Boolean,
+    val sortOrder: VaultSortOrder
 )
 
 class VaultViewModel(
@@ -57,6 +74,8 @@ class VaultViewModel(
 
     private val searchQuery = MutableStateFlow("")
     private val selectedCategory = MutableStateFlow<VaultCategory?>(null)
+    private val favoritesOnly = MutableStateFlow(false)
+    private val sortOrder = MutableStateFlow(VaultSortOrder.FAVORITES_RECENT)
     private val isBackupBusy = MutableStateFlow(false)
 
     private val _uiState = MutableStateFlow(VaultUiState(isHardwareBacked = isHardwareBacked))
@@ -66,35 +85,62 @@ class VaultViewModel(
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
     init {
+        val criteriaFlow = combine(
+            searchQuery,
+            selectedCategory,
+            favoritesOnly,
+            sortOrder
+        ) { query, cat, favOnly, sort ->
+            FilterCriteria(query, cat, favOnly, sort)
+        }
+
         viewModelScope.launch {
             combine(
                 repository.items,
-                searchQuery,
-                selectedCategory,
+                repository.trashedItems,
+                criteriaFlow,
                 settingsStore.autoLockOption,
                 isBackupBusy
-            ) { allItems, query, category, lockOption, busy ->
+            ) { allItems, trashed, criteria, lockOption, busy ->
                 val counts = VaultCategory.entries.associateWith { cat ->
                     allItems.count { it.category == cat }
                 }
+                val trimmed = criteria.query.trim()
                 val filtered = allItems.filter { item ->
-                    val matchesCat = category == null || item.category == category
-                    val trimmed = query.trim()
+                    val matchesFav = !criteria.favoritesOnly || item.isFavorite
+                    val matchesCat = criteria.category == null || item.category == criteria.category
                     val matchesQuery = trimmed.isEmpty() ||
                         item.title.contains(trimmed, ignoreCase = true) ||
                         item.username.contains(trimmed, ignoreCase = true) ||
-                        item.extraInfo.contains(trimmed, ignoreCase = true)
-                    matchesCat && matchesQuery
+                        item.extraInfo.contains(trimmed, ignoreCase = true) ||
+                        item.tags.any { it.contains(trimmed, ignoreCase = true) }
+                    matchesFav && matchesCat && matchesQuery
                 }
-                val report = securityAuditor.analyze(allItems)
+
+                val sorted = when (criteria.sortOrder) {
+                    VaultSortOrder.FAVORITES_RECENT -> filtered.sortedWith(
+                        compareByDescending<VaultItem> { it.isFavorite }.thenByDescending { it.updatedAtMs }
+                    )
+                    VaultSortOrder.NAME_ASC -> filtered.sortedWith(
+                        compareByDescending<VaultItem> { it.isFavorite }.thenBy { it.title.lowercase() }
+                    )
+                    VaultSortOrder.CATEGORY -> filtered.sortedWith(
+                        compareBy<VaultItem> { it.category.ordinal }.thenBy { it.title.lowercase() }
+                    )
+                }
+
                 VaultUiState(
-                    items = filtered,
+                    items = sorted,
+                    trashedItems = trashed,
                     totalCount = allItems.size,
+                    favoriteCount = allItems.count { it.isFavorite },
                     countsByCategory = counts,
-                    selectedCategory = category,
-                    searchQuery = query,
+                    selectedCategory = criteria.category,
+                    favoritesOnly = criteria.favoritesOnly,
+                    sortOrder = criteria.sortOrder,
+                    searchQuery = criteria.query,
                     isHardwareBacked = isHardwareBacked,
-                    securityReport = report,
+                    securityReport = securityAuditor.analyze(allItems),
                     autoLockOption = lockOption,
                     isBackupBusy = busy
                 )
@@ -109,7 +155,19 @@ class VaultViewModel(
     }
 
     fun onCategorySelected(category: VaultCategory?) {
+        favoritesOnly.value = false
         selectedCategory.value = category
+    }
+
+    fun toggleFavoritesFilter() {
+        val next = !favoritesOnly.value
+        favoritesOnly.value = next
+        if (next) selectedCategory.value = null
+    }
+
+    fun cycleSortOrder() {
+        val all = VaultSortOrder.entries
+        sortOrder.value = all[(sortOrder.value.ordinal + 1) % all.size]
     }
 
     fun setAutoLockOption(option: AutoLockOption) {
@@ -127,14 +185,59 @@ class VaultViewModel(
         }
     }
 
-    fun deleteItem(item: VaultItem) {
+    fun toggleFavorite(item: VaultItem) {
+        viewModelScope.launch {
+            val updated = withContext(ioDispatcher) {
+                repository.toggleFavorite(item.id)
+            }
+            if (updated != null) {
+                _messages.tryEmit(
+                    if (updated.isFavorite) "Pinned \"${updated.title}\" to Favorites"
+                    else "Removed \"${updated.title}\" from Favorites"
+                )
+            }
+        }
+    }
+
+    fun moveToTrash(item: VaultItem) {
+        viewModelScope.launch {
+            val moved = withContext(ioDispatcher) {
+                repository.moveToTrash(item.id)
+            }
+            if (moved) {
+                _messages.tryEmit("Moved \"${item.title}\" to Trash (30-day recovery)")
+            }
+        }
+    }
+
+    fun restoreFromTrash(item: VaultItem) {
+        viewModelScope.launch {
+            val restored = withContext(ioDispatcher) {
+                repository.restoreFromTrash(item.id)
+            }
+            if (restored) {
+                _messages.tryEmit("Restored \"${item.title}\"")
+            }
+        }
+    }
+
+    fun permanentlyDelete(item: VaultItem) {
         viewModelScope.launch {
             val removed = withContext(ioDispatcher) {
                 repository.deleteItem(item.id)
             }
             if (removed) {
-                _messages.tryEmit("Deleted \"${item.title}\"")
+                _messages.tryEmit("Permanently wiped \"${item.title}\"")
             }
+        }
+    }
+
+    fun emptyTrash() {
+        viewModelScope.launch {
+            val count = withContext(ioDispatcher) {
+                repository.emptyTrash()
+            }
+            _messages.tryEmit("Permanently wiped $count trashed items")
         }
     }
 
@@ -148,6 +251,10 @@ class VaultViewModel(
         return passwordGenerator.generate(PasswordConfig(length = length))
     }
 
+    fun generatePassphrase(wordCount: Int = 4): String {
+        return passwordGenerator.generatePassphrase(wordCount = wordCount)
+    }
+
     fun evaluatePasswordStrength(password: String): Pair<PasswordStrength, Double> {
         return passwordGenerator.evaluateStrength(password) to
             passwordGenerator.estimateEntropyBits(password)
@@ -159,10 +266,6 @@ class VaultViewModel(
         return totpGenerator.generate(secret, timestampMs)
     }
 
-    /**
-     * Encrypts all current vault items with [passphrase] (210k PBKDF2 + AES-256-GCM)
-     * and invokes [onEncryptedJsonReady] on Main to write via SAF.
-     */
     fun prepareEncryptedExport(
         passphrase: String,
         onEncryptedJsonReady: (String) -> Unit
@@ -182,9 +285,6 @@ class VaultViewModel(
         }
     }
 
-    /**
-     * Decrypts a `.janusvault` JSON payload using [passphrase] and imports items into the local vault.
-     */
     fun importEncryptedBackup(backupJson: String, passphrase: String) {
         viewModelScope.launch {
             isBackupBusy.value = true
