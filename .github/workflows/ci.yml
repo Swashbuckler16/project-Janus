@@ -29,7 +29,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run Multi-Module & Multi-Flavor Unit Tests
-        run: ./gradlew :core:security:testDebugUnitTest :core:defense:testDebugUnitTest :core:vault:testDebugUnitTest :app:testProdDebugUnitTest :app:testLabDebugUnitTest --continue --stacktrace
+        run: ./gradlew :core:security:testDebugUnitTest :core:defense:testDebugUnitTest :core:vault:testDebugUnitTest :core:network:testDebugUnitTest :app:testProdDebugUnitTest :app:testLabDebugUnitTest --continue --stacktrace
 
       - name: Assemble Prod & Lab APKs (Including R8 Release Verification)
         run: ./gradlew :app:assembleProdDebug :app:assembleLabDebug :app:assembleProdRelease --stacktrace
@@ -67,4 +67,4 @@ jobs:
 
       - name: Run Attack Controller Unit Tests
         working-directory: ./Python attack controller/Attack-Controller
-        run: python -m unittest test_pin_generator.py -v
+        run: python -m unittest discover -p "test_*.py" -v

@@ -12,10 +12,14 @@ import com.atharva.securevault.security.storage.SecurePinStore
  * and deliberate early-exit comparisons (research/vulnerability benchmarking).
  */
 class PinVerifier(
-    context: Context,
-    private val pinStore: SecurePinStore = SecurePinStore(context),
+    private val pinStore: SecurePinStore,
     private val cryptoService: CryptoService = CryptoService()
 ) {
+    constructor(
+        context: Context,
+        pinStore: SecurePinStore = SecurePinStore(context),
+        cryptoService: CryptoService = CryptoService()
+    ) : this(pinStore = pinStore, cryptoService = cryptoService)
 
     fun verify(pin: String): Boolean {
         return verifyWithTelemetry(pin).isSuccess

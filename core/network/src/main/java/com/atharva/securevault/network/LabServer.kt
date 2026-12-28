@@ -4,6 +4,7 @@ import android.content.Context
 import com.atharva.securevault.DefenseMode
 import com.atharva.securevault.authentication.PinAuthenticator
 import com.atharva.securevault.defense.DefenseManager
+import com.atharva.securevault.security.domain.VerificationResult
 import fi.iki.elonen.NanoHTTPD
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,12 +17,21 @@ import java.util.concurrent.atomic.AtomicInteger
  * Regulated by [DefenseManager] enforcing token-bucket rate limiting and multi-tier progressive lockouts.
  */
 class LabServer(
-    context: Context,
     port: Int = 8080,
-    val defenseManager: DefenseManager = DefenseManager(context)
+    val defenseManager: DefenseManager,
+    private val verifyPin: (String) -> VerificationResult
 ) : NanoHTTPD(port) {
 
-    private val authenticator = PinAuthenticator(context)
+    constructor(
+        context: Context,
+        port: Int = 8080,
+        defenseManager: DefenseManager = DefenseManager(context)
+    ) : this(
+        port = port,
+        defenseManager = defenseManager,
+        verifyPin = PinAuthenticator(context)::verifyWithTelemetry
+    )
+
     private val attemptCounter = AtomicInteger(0)
 
     private val _attempts = MutableStateFlow(0)
@@ -125,7 +135,7 @@ class LabServer(
                 _experimentStartTime.value = System.currentTimeMillis()
             }
 
-            val telemetry = authenticator.verifyWithTelemetry(pin)
+            val telemetry = verifyPin(pin)
             val success = telemetry.isSuccess
 
             // Update defense engine with result (resets or increments failure count)

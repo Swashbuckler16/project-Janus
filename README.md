@@ -1,223 +1,183 @@
-# Project Janus 🏛️
-> **Dual-Faced Mobile Authentication Security & PIN Enumeration Research Testbed**
+# Project Janus / SecureVault 🏛️
+
+> **Zero-Knowledge Android Secrets Vault & Dual-Flavor Mobile Authentication Security Testbed**
 
 [![CI/CD](https://github.com/Swashbuckler16/project-Janus/actions/workflows/ci.yml/badge.svg)](https://github.com/Swashbuckler16/project-Janus/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Android-green.svg)](https://developer.android.com)
-[![Architecture](https://img.shields.io/badge/Architecture-Modular%20Multi--Module-orange.svg)](#multi-module-gradle-architecture)
-[![Threat Model](https://img.shields.io/badge/Security-Threat%20Model%20%26%20Findings-red.svg)](THREAT_MODEL.md)
-[![Language](https://img.shields.io/badge/Language-Kotlin%20%7C%20Python%203-blue.svg)](https://kotlinlang.org)
-[![UI](https://img.shields.io/badge/UI-Jetpack%20Compose-purple.svg)](https://developer.android.com/jetpack/compose)
+[![Architecture](https://img.shields.io/badge/Architecture-5--Module%20%7C%20prod%20%26%20lab%20Flavors-orange.svg)](#multi-module--product-flavor-architecture)
+[![Threat Model](https://img.shields.io/badge/Security-Threat%20Model%20%26%20Benchmarks-red.svg)](THREAT_MODEL.md)
+[![Language](https://img.shields.io/badge/Language-Kotlin%202.2%20%7C%20Python%203-blue.svg)](https://kotlinlang.org)
+[![UI](https://img.shields.io/badge/UI-Jetpack%20Compose%20M3-purple.svg)](https://developer.android.com/jetpack/compose)
 
 ---
 
 ## Overview
 
-Named after **Janus**—the Roman god of doors and gates depicted with two faces looking in opposite directions—**Project Janus** is an instrumentation and benchmarking framework designed to evaluate both sides of mobile authentication security:
-1. **The Attack Face (Offensive Automation)**: Automated PIN enumeration and brute-force stress testing across local network interfaces.
-2. **The Defense Face (Countermeasure Benchmarking)**: Real-time telemetry, response-time profiling, and rate-limiting enforcement within an Android application.
+Named after **Janus**—the Roman god of doors and gates with two faces—this repository ships two cleanly isolated Android build variants from a single 5-module Gradle codebase:
 
-Project Janus simulates a high-security mobile vault app with an embedded research verification daemon, paired with an external Python test harness for empirical measurement.
+1. **`prod` Flavor (`SecureVault` — `com.atharva.securevault`):** A strictly offline, zero-knowledge Android vault with **zero `INTERNET` permission**, hardware-backed Keystore envelope encryption (AES-256-GCM + AAD), Class 3 biometric `CryptoObject` unlock, monotonic tamper-resistant lockouts, `FLAG_SECURE`, background auto-lock, and an R8-shrunk **2.05 MB** release APK.
+2. **`lab` Flavor (`Project Janus Lab` — `com.atharva.securevault.lab`):** An installable side-by-side security research testbed that embeds `:core:network` (NanoHTTPD on `:8080`), a Security Lab configuration console, and real-time compromise detection—paired with a Python adversarial benchmark & PDF forensic audit suite.
 
 ---
 
-## Multi-Module Gradle Architecture
+## Product Flavor Isolation (`prod` vs `lab`)
+
+| Capability | `prod` (`SecureVault`) | `lab` (`Project Janus Lab`) |
+| :--- | :--- | :--- |
+| **Application ID** | `com.atharva.securevault` | `com.atharva.securevault.lab` |
+| **`INTERNET` Permission** | **None** (strictly offline) | Scoped via `src/lab/AndroidManifest.xml` |
+| **`:core:network` (NanoHTTPD)** | **Not compiled in** | Included via `labImplementation` |
+| **Lab Passkey (`2468`) & Lab UI** | **Not compiled in** | Compiled in `src/lab` only |
+| **PIN Storage Mode** | Strictly one-way salted PBKDF2 | Opt-in target display for lab bench |
+| **First Launch Flow** | Mandatory Create & Confirm PIN | Auto-seeds lab bench PIN (`1234`) |
+| **Release Build Optimization** | R8 code + resource shrinking (`~2.05 MB`) | R8 with NanoHTTPD keep rules |
+
+---
+
+## Multi-Module & Product-Flavor Architecture
 
 ```mermaid
 graph TD
-    App[":app<br/>(UI, Jetpack Compose, Activities, DI)"]
-    CoreNet[":core:network<br/>(Embedded NanoHTTPD Daemon :8080)"]
-    CoreDef[":core:defense<br/>(TokenBucket, LockoutManager, DefenseTiers)"]
-    CoreSec[":core:security<br/>(Keystore AES-256-GCM, PBKDF2, PinVerifier)"]
+    AppProd[":app (prod flavor)<br/>Offline Vault UI, ViewModels, Navigation, Biometrics"]
+    AppLab[":app (lab flavor)<br/>+ Security Lab UI, Compromise Report"]
+    CoreVault[":core:vault<br/>Envelope Encryption (KEK/DEK + AAD),<br/>Zero-Knowledge SQLite, PasswordGenerator"]
+    CoreSec[":core:security<br/>KeyStoreManager, BiometricCryptoManager,<br/>CryptoService (PBKDF2/SHA-256), SecurePinStore"]
+    CoreDef[":core:defense<br/>Thread-Safe DefenseManager, TokenBucket,<br/>Monotonic Clock Lockout, Sliding Window"]
+    CoreNet[":core:network (labImplementation only)<br/>Embedded NanoHTTPD :8080 + HTTP 429"]
 
-    App --> CoreNet
-    App --> CoreDef
-    App --> CoreSec
+    AppProd --> CoreVault
+    AppProd --> CoreSec
+    AppProd --> CoreDef
 
+    AppLab --> CoreVault
+    AppLab --> CoreSec
+    AppLab --> CoreDef
+    AppLab --> CoreNet
+
+    CoreVault --> CoreSec
     CoreNet --> CoreDef
     CoreNet --> CoreSec
 ```
 
 ---
 
+## Core Security & Engineering Highlights
+
+### 1. Zero-Knowledge Vault with Envelope Encryption (`:core:vault`)
+- **KEK / DEK Hierarchy:** Hardware-backed Android Keystore AES-256-GCM Key Encryption Key (`project_janus_master_key`) wraps a random 256-bit Data Encryption Key (DEK).
+- **Per-Record Authenticated Encryption + AAD:** Every Password, Secure Note, and Card is serialized and encrypted with a fresh random 96-bit IV and **Additional Authenticated Data (AAD)** bound to `recordId|category|v1`—preventing ciphertext-swapping across SQLite rows (`AEADBadTagException`).
+- **Zero Plaintext Metadata on Disk:** SQLite stores only `(id, category, encrypted_payload, timestamps)`—titles, usernames, URLs, and secrets never touch disk in plaintext.
+- **Active Memory Eviction:** Locking the vault (manually or via 30s background auto-lock via `ProcessLifecycleOwner`) immediately zeroes the in-memory DEK byte array (`fill(0)`), clears the decrypted `StateFlow` item list, and wipes owned secrets from the clipboard.
+
+### 2. Hardware-Bound Biometric `CryptoObject` (`:core:security`)
+- `BiometricCryptoManager` creates a dedicated Keystore AES-256-GCM key with `setUserAuthenticationRequired(true)`, `AUTH_BIOMETRIC_STRONG` (Class 3 per-use hardware auth), and `setInvalidatedByBiometricEnrollment(true)`.
+- Every biometric unlock cryptographically decrypts a stored 256-bit verification token through the hardware-authorized `Cipher` and checks its SHA-256 digest in constant time (`MessageDigest.isEqual`), resisting UI-callback hooking and automatically invalidating on new biometric enrollment.
+
+### 3. Tamper-Resistant Multi-Tier Defense Engine (`:core:defense`)
+- **Thread-Safe Traffic Shaping & Rate Limiting:** Synchronized `DefenseManager` supporting `ENTERPRISE_TOKEN_BUCKET` (5-token burst, 0.5 tokens/s refill), true `ArrayDeque` `SLIDING_WINDOW` (5 req / 10s), and `NONE` (research baseline).
+- **Monotonic Clock + Reboot Rollback Detection:** Lockout deadlines are enforced against `SystemClock.elapsedRealtime()` (immune to advancing wall-clock time) with synchronous `commit()` persistence and cross-reboot wall-clock rollback detection.
+- **Progressive Escalation Tiers:**
+  - **Tier 0 (0–3 failures):** Normal PBKDF2 verification (~440ms on hardware), 0ms artificial delay.
+  - **Tier 1 (4–5 failures):** `+1,500ms` progressive throttle delay.
+  - **Tier 2 (6–9 failures):** Exponential hard lockout (`30s → 60s → 120s → 300s`) with HTTP `429` + `Retry-After`.
+  - **Tier 3 (10+ failures):** Critical 24-hour (`86,400s`) lockdown.
+
+### 4. Android Lifecycle & Privacy Hygiene (`:app`)
+- `WindowManager.LayoutParams.FLAG_SECURE` prevents screenshots, screen recording, and recents-switcher thumbnail leaks.
+- `android:allowBackup="false"` with explicit backup/device-transfer exclusion rules.
+- `SecureClipboardManager` marks copied secrets with `ClipDescription.EXTRA_IS_SENSITIVE` (Android 13+) and auto-clears the clipboard after 30 seconds.
+- Unidirectional Data Flow (UDF) with `ViewModel`s, Jetpack Navigation Compose, off-main-thread crypto coroutines (`Dispatchers.Default`/`IO`), and edge-to-edge Material 3 UI.
+
+---
+
 ## Repository Structure
 
-```
-├── app/                                 # Android application presentation & orchestration
-│   ├── src/main/java/com/atharva/securevault/
-│   │   ├── MainActivity.kt             # Jetpack Compose UI routing & Lab controls
-│   │   ├── VaultHomeScreen.kt          # Simulated protected vault records
-│   │   ├── CompromiseReportScreen.kt   # Real-time compromise alert screen
-│   │   └── authentication/
-│   │       └── ResearchAuthenticator.kt# Lab gatekeeper (Default PIN: 2468)
-│   └── build.gradle.kts
-│
+```text
+├── app/
+│   ├── src/main/                       # Shared offline vault app (ViewModels, Navigation, UI, Session, Biometrics)
+│   ├── src/prod/                       # Production flavor (NoOpLabBridge, zero network/lab code)
+│   ├── src/lab/                        # Lab flavor (ActiveLabBridge, LabScreens, ResearchAuthenticator, INTERNET)
+│   └── src/test/                       # LockViewModelTest, PinSetupViewModelTest, VaultSessionManagerTest
 ├── core/
-│   ├── security/                       # :core:security module
-│   │   ├── src/main/java/com/atharva/securevault/
-│   │   │   ├── security/
-│   │   │   │   ├── crypto/
-│   │   │   │   │   ├── CryptoService.kt    # PBKDF2 (100k rounds), SHA-256, Constant-Time comparison
-│   │   │   │   │   └── HashAlgorithm.kt    # Algorithm enum (PBKDF2_HMAC_SHA256 vs LEGACY_SHA256)
-│   │   │   │   ├── domain/
-│   │   │   │   │   └── VerificationResult.kt # High-resolution execution & security telemetry
-│   │   │   │   ├── keystore/
-│   │   │   │   │   └── KeyStoreManager.kt  # Android Keystore hardware-backed AES-256-GCM
-│   │   │   │   ├── storage/
-│   │   │   │   │   └── SecurePinStore.kt   # Encrypted credential persistence at rest
-│   │   │   │   ├── LabPinStore.kt          # Lab configuration bridge
-│   │   │   │   └── PinVerifier.kt          # Dual-mode cryptographic verifier
-│   │   │   └── authentication/
-│   │   │       └── PinAuthenticator.kt     # Verification bridge & telemetry
-│   │   ├── src/test/java/                  # Security Unit Tests
-│   │   │   └── com/atharva/securevault/security/
-│   │   │       ├── CryptoServiceTest.kt    # Determinism, salt uniqueness, and standard vectors
-│   │   │       └── TimingResistanceTest.kt # Side-channel timing resistance assertions
-│   │   └── build.gradle.kts
-│   │
-│   ├── defense/                        # :core:defense module
-│   │   ├── src/main/java/com/atharva/securevault/
-│   │   │   ├── defense/
-│   │   │   │   ├── DefenseManager.kt       # Persistent lockout orchestrator & tamper-resistant store
-│   │   │   │   ├── DefenseState.kt         # Real-time defensive telemetry snapshot
-│   │   │   │   ├── LockoutTier.kt          # Multi-tier levels (Normal, Throttled, Lockout, Critical)
-│   │   │   │   └── TokenBucket.kt          # High-precision traffic shaping algorithm
-│   │   │   └── DefenseMode.kt              # Countermeasure policies (NONE, SLIDING_WINDOW, ENTERPRISE)
-│   │   ├── src/test/java/                  # Defense Unit Tests
-│   │   │   └── com/atharva/securevault/defense/
-│   │   │       ├── TokenBucketTest.kt      # Traffic shaping & depletion tests
-│   │   │       └── TokenBucketConcurrencyTest.kt # Concurrent thread-safety & race condition tests
-│   │   └── build.gradle.kts
-│   │
-│   └── network/                        # :core:network module
-│       ├── src/main/java/com/atharva/securevault/network/
-│       │   └── LabServer.kt            # Embedded NanoHTTPD daemon with HTTP 429 enforcement
-│       └── build.gradle.kts
-│
+│   ├── security/                       # KeyStoreManager, BiometricCryptoManager, CryptoService, SecurePinStore, PinVerifier
+│   ├── defense/                        # DefenseManager, TokenBucket, DefenseClock, DefensePersistence, LockoutTier
+│   ├── vault/                          # VaultCryptoEngine, EncryptedVaultRepository, SqliteVaultRecordStore, PasswordGenerator
+│   └── network/                        # LabServer (NanoHTTPD :8080) + LabServerTest (HTTP 200/400/404/405/429)
 ├── Python attack controller/
 │   └── Attack-Controller/
-│       ├── main.py                     # Attack runner with HTTP 429 defense handling & cooldowns
-│       ├── analyze_results.py          # Visualization & statistical benchmark analysis suite
-│       ├── pin_generator.py            # Zero-padded 4-digit PIN candidate generator
-│       ├── test_pin_generator.py       # Unit tests for attack harness
-│       ├── logger.py                   # CSV export & experiment logger
-│       └── Results/                    # Benchmark datasets & generated publication charts
-│           ├── baseline_sha256_unprotected.csv
-│           ├── defended_tiered_lockout.csv
-│           ├── exhaustive_bruteforce_run.csv
-│           └── plots/                  # Visual publication plots (.png)
-│
-├── .github/workflows/
-│   └── ci.yml                          # Automated multi-module build, test & packaging CI pipeline
-│
-├── THREAT_MODEL.md                     # Formal threat model, assumptions & quantitative findings
-├── LICENSE                             # MIT Open Source License
-└── README.md
+│       ├── main.py                     # Automated PIN enumerator with HTTP 429 cooldown handling & --pdf flag
+│       ├── analyze_results.py          # Benchmark charts & statistical summary suite
+│       ├── generate_attack_report.py   # ReportLab forensic PDF audit generator
+│       ├── test_pin_generator.py       # PIN keyspace unit tests
+│       ├── test_attack_controller.py   # Mock HTTP 200 / 429 integration tests
+│       ├── requirements.txt            # Python visualization & PDF dependencies
+│       └── Results/                    # Empirical CSV datasets, plots & sample PDF audit reports
+├── .github/workflows/ci.yml            # Multi-module tests, prodDebug/labDebug/prodRelease R8 builds & Python tests
+├── THREAT_MODEL.md                     # Formal threat model, trust boundaries & empirical findings
+└── LICENSE                             # MIT License
 ```
 
 ---
 
-## Features
+## Build, Test & Benchmark Guide
 
-* **Hardware-Backed Keystore (TEE / StrongBox)**: Master keys generated directly inside Android's hardware security module with AES-256-GCM, encrypting verification records and salts at rest.
-* **Dual Key Derivation Architecture**:
-  * **Hardened Mode**: PBKDF2 with HMAC-SHA256, cryptographically random 128-bit salt, 100,000 iterations, and constant-time byte comparisons (`MessageDigest.isEqual`).
-  * **Vulnerable Baseline Mode**: Raw unsalted SHA-256 with intentional early-exit comparisons to benchmark rainbow table exposure and timing side-channels.
-* **Token-Bucket Rate Limiting**: Regulates incoming request burst traffic (5 token burst capacity, 0.5 tokens/sec continuous refill) to prevent socket exhaustion and rapid hammering.
-* **Multi-Tier Progressive Lockout Engine**:
-  * **Tier 0 (0–3 failed attempts)**: Normal operation, zero latency penalty.
-  * **Tier 1 (4–5 failed attempts)**: Progressive artificial delay injection (+1500ms delay) to disrupt high-frequency automated scripts without locking legitimate users.
-  * **Tier 2 (6–9 failed attempts)**: Hard temporary lockout with exponential backoff (30s $\rightarrow$ 60s $\rightarrow$ 120s $\rightarrow$ 300s). Inbound requests rejected with HTTP 429 (`Retry-After`).
-  * **Tier 3 (10+ failed attempts)**: Critical system lockdown requiring security lab reset.
-* **Tamper-Resistant Persistence**: Failed attempt counters and lockout timestamps persist across app restarts and process kills, thwarting reboot bypass techniques.
-* **Embedded Verification Daemon**: NanoHTTPD server runs directly in the Android process on port `8080`, allowing isolated authentication calls without cloud dependencies.
-* **Reactive Compromise Detection**: Jetpack Compose observes Kotlin Coroutine `StateFlow` streams. The moment the correct PIN is received via the API, the app transitions in real-time to a `CompromiseReportScreen` with telemetry metrics.
-* **Nanosecond Telemetry Logging**: Measures internal cryptographic/verification latency (`responseTimeMs`, `executionTimeNanos`) separately from network latency and records timestamped CSV datasets in `Results/`.
-
----
-
-## Quickstart
-
-### 1. Build and Run the Android App
-
-1. Open the project in **Android Studio**.
-2. Connect an Android device (or launch an emulator) on the same local Wi-Fi network.
-3. Build and install:
-   ```bash
-   ./gradlew installDebug
-   ```
-4. On the lock screen, tap **SECURITY LAB**.
-5. Enter the researcher access PIN: `2468`.
-6. Set your **Target PIN** (e.g. `0042`) and save. Note down your device's local IP address.
-
-### 2. Run the Attack Controller
-
-Ensure Python 3 is installed.
+### 1. Run the Complete Automated Test Suite
 
 ```bash
-cd "Python attack controller/Attack-Controller"
+# Android: run unit tests across all 5 modules & both product flavors
+./gradlew :core:security:testDebugUnitTest \
+          :core:defense:testDebugUnitTest \
+          :core:vault:testDebugUnitTest \
+          :core:network:testDebugUnitTest \
+          :app:testProdDebugUnitTest \
+          :app:testLabDebugUnitTest
 
-# Run a test against target device
-python main.py --ip <DEVICE_IP> --port 8080 --start 0 --end 100 --delay 0.05
+# Python: run attack harness unit & mock-server tests
+cd "Python attack controller/Attack-Controller"
+python -m unittest discover -p "test_*.py" -v
 ```
 
-#### CLI Parameters:
-* `--ip`: IP address of the target Android device (Default: `192.168.1.45`)
-* `--port`: Port running `LabServer` (Default: `8080`)
-* `--start`: Starting numeric PIN candidate (Default: `0`)
-* `--end`: Ending numeric PIN candidate (Default: `9`)
-* `--delay`: Throttle interval between consecutive requests in seconds (Default: `0.0`)
-* `--max-attempts`: Safety threshold to halt testing (Default: `100`)
+### 2. Build & Install APKs (`prod` vs `lab`)
 
-### 3. Generate Benchmark Analytics & Visualizations
+```bash
+# Install the offline production vault (SecureVault)
+./gradlew :app:installProdDebug
 
-Transform raw CSV attack telemetry into publication-grade analytical plots:
+# Build the R8-minified production release APK (~2.05 MB)
+./gradlew :app:assembleProdRelease
+
+# Install the adversarial research testbed side-by-side (Project Janus Lab)
+./gradlew :app:installLabDebug
+```
+
+### 3. Run Adversarial Benchmarks (`lab` Flavor Only)
+
+1. Launch **Project Janus Lab**, tap **Security Lab**, and enter lab bench passkey `2468`.
+2. Configure the target 4-digit PIN, KDF (`PBKDF2` or `SHA-256`), and Defense Policy.
+3. Run the Python controller over local Wi-Fi or `adb forward tcp:8080 tcp:8080`:
 
 ```bash
 cd "Python attack controller/Attack-Controller"
+pip install -r requirements.txt
+
+# Run controlled enumeration with HTTP 429 awareness & auto-generated PDF audit report
+python main.py --ip 127.0.0.1 --port 8080 --start 0 --end 100 --pdf
+
+# Regenerate benchmark figures from Results/
 python analyze_results.py
 ```
 
-Generated plots in `Results/plots/`:
-* `latency_comparison.png`: Device cryptographic execution vs network roundtrip latency.
-* `keyspace_exhaustion.png`: Log-scale projected duration to exhaust 10,000 PIN space across defense tiers.
-* `progressive_lockout_steep.png`: Step staircase visualizing consecutive failed attempt escalation and HTTP 429 cooldowns.
+---
+
+## Security Case Study: Zero-Persistence Legacy Policy
+
+During an architectural audit of [SecurePinStore.kt](core/security/src/main/java/com/atharva/securevault/security/storage/SecurePinStore.kt), an unconditional migration shim was caught writing an unsalted single-pass SHA-256 hash into unencrypted `SharedPreferences` even when PBKDF2 + Keystore AES-256-GCM was active—allowing instant offline cracking (< 2 ms) via backup or disk access.
+
+The fix enforces a **Zero-Persistence Legacy Policy** (verified by [SecurePinStoreTest.kt](core/security/src/test/java/com/atharva/securevault/security/SecurePinStoreTest.kt)): saving under `PBKDF2_HMAC_SHA256` stores a strictly one-way salted hash in `prod`, actively purges any legacy unsalted hash from disk, and pairs with `android:allowBackup="false"`. See [THREAT_MODEL.md](THREAT_MODEL.md) for the complete threat analysis and empirical results.
 
 ---
 
-## Lab Credential Notice: Research Gatekeeper
+## Research Disclaimer & License
 
-> [!NOTE]
-> **Researcher Access PIN (`2468`):**
-> The default PIN `2468` in `ResearchAuthenticator.kt` is a **deliberate, documented lab test-bench credential** intended strictly to automate test device calibration and developer metrics unlocking during synthetic attacks (see `test_pin_generator.py` and `main.py`).
->
-> Application credential storage and hardware-backed user verification are decoupled and implemented in `:core:security` (`SecurePinStore` and `PinVerifier`).
-
----
-
-## Security Case Study: The Migration Shim Trap
-
-During an architectural security audit of `SecurePinStore.kt`, a subtle but critical real-world vulnerability was identified and resolved:
-
-* **The Trap**: To maintain backward compatibility with early prototype releases, the store originally contained an unconditional write to unencrypted SharedPreferences:
-  ```kotlin
-  legacyPrefs.edit()
-      .putString(LEGACY_VERIFIER_KEY, cryptoService.toHex(cryptoService.hashSha256(pin)))
-      .apply()
-  ```
-* **The Impact**: Even when an administrator selected `PBKDF2_HMAC_SHA256` with hardware-backed AES-256-GCM Keystore encryption, an unsalted single-iteration SHA-256 hash was still written to plaintext XML storage (`secure_vault_lab.xml`). An attacker with ADB backup or local read access could crack the unsalted hash in less than 2 milliseconds, completely nullifying the Keystore hardware boundary.
-* **The Fix**: Implemented an explicit **Zero-Persistence Legacy Policy**: saving with `PBKDF2_HMAC_SHA256` actively purges `LEGACY_VERIFIER_KEY` from legacy storage (`legacyPrefs.edit().remove(...).apply()`), preventing migration shims from silently undermining modern defense layers.
-
-Full threat modeling, assumptions, and quantitative results are documented in [THREAT_MODEL.md](THREAT_MODEL.md).
-
----
-
-## Research Disclaimer
-
-This project is created strictly for **academic and security research purposes** to demonstrate the importance of multi-factor authentication, account lockouts, rate limiting, and secure hardware keystores (e.g., Android Keystore / StrongBox). Do not use this software against any target without explicit authorization.
-
----
-
-## License
-
-This project is licensed under the [MIT License](LICENSE).
+The `lab` flavor and Python Attack Controller are built strictly for **academic and authorized security research**. Do not run offensive tooling against targets without explicit permission. Licensed under the [MIT License](LICENSE).
