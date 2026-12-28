@@ -117,31 +117,31 @@ def generate_keyspace_exhaustion_plot():
         "Mode 0: Unprotected SHA-256\n(Offline Memory/Disk)",
         "Mode 1: Network SHA-256\n(No Rate Limit)",
         "Mode 2: Network PBKDF2\n(No Rate Limit)",
-        "Mode 3: Sliding Window\n(10 req/min)",
+        "Mode 3: Sliding Window\n(5 req / 10s)",
         "Mode 4: Multi-Tier Token Bucket\n(Project Janus Defense Engine)"
     ]
 
-    # Duration in hours
+    # Theoretical duration projections in hours for 10,000 combinations:
     # Offline SHA-256: 10,000 hashes takes ~0.002 seconds = 0.00000055 hours
     # Network SHA-256: 10,000 * 50ms = 500s = 0.138 hours (~8.3 minutes)
     # Network PBKDF2: 10,000 * 440ms = 4,400s = 1.22 hours
-    # Sliding Window: 10,000 / 10 per min = 1,000 min = 16.67 hours
-    # Janus Multi-Tier: Lockout triggers after 10 attempts (Permanent / Inf)
-    durations_hours = [0.000001, 0.138, 1.222, 16.667, 1000.0]  # Cap at 1000 for visual comparison
+    # Sliding Window (5 req / 10s = 30 req/min): 10,000 / 30 min = 333.3 min = 5.56 hours
+    # Janus Multi-Tier: Lockout triggers at 6+ attempts and locks for 24h at 10+ attempts
+    durations_hours = [0.000001, 0.138, 1.222, 5.556, 1000.0]  # Cap at 1000 for visual comparison
     colors = ['#B71C1C', '#E53935', '#FB8C00', '#1E88E5', '#2E7D32']
 
     bars = ax.barh(modes, durations_hours, color=colors, edgecolor='black', alpha=0.9, height=0.6)
     ax.set_xscale('log')
     ax.set_xlabel('Time to Exhaust 10,000 PIN Space (Hours - Logarithmic Scale)', fontsize=11, fontweight='bold')
-    ax.set_title('Exhaustive Brute-Force Feasibility Comparison (Project Janus)', fontsize=13, fontweight='bold', pad=15)
+    ax.set_title('Exhaustive Brute-Force Feasibility Projection (Project Janus)', fontsize=13, fontweight='bold', pad=15)
     ax.grid(True, which="both", ls="--", alpha=0.5)
 
     labels = [
         "< 2 ms (Instant Cracking)",
         "8.3 Minutes",
         "1.22 Hours",
-        "16.7 Hours",
-        "INFINITE (Locked out after 10 attempts)"
+        "5.56 Hours",
+        "INFINITE (Critical lockout at 10 attempts)"
     ]
 
     for bar, label in zip(bars, labels):
@@ -163,29 +163,28 @@ def generate_progressive_lockout_plot():
     fig, ax = plt.subplots(figsize=(9, 4.8), dpi=300)
 
     attempts = np.arange(1, 13)
-    # Delays enforced per attempt in seconds
-    delays = [0, 0, 0, 0.5, 0.5, 30.0, 0.5, 300.0, 0.5, 86400.0, 86400.0, 86400.0]
+    # Enforced penalties per attempt in seconds (matches DefenseManager.kt)
+    # 1-3: 0s | 4-5: 1.5s throttle | 6: 30s | 7: 60s | 8: 120s | 9: 300s | 10+: 86400s
+    delays = [0, 0, 0, 1.5, 1.5, 30.0, 60.0, 120.0, 300.0, 86400.0, 86400.0, 86400.0]
 
     ax.step(attempts, delays, where='post', color='#6A1B9A', linewidth=2.5, label='Enforced Cooldown Penalty')
     ax.scatter(attempts, delays, color='#4A148C', s=50, zorder=5)
 
     ax.set_yscale('symlog', linthresh=1.0)
     ax.set_xlabel('Consecutive Failed Authentication Attempts', fontsize=11, fontweight='bold')
-    ax.set_ylabel('Mandatory Cooldown (Seconds - SymLog Scale)', fontsize=11, fontweight='bold')
-    ax.set_title('Project Janus Multi-Tier Defense Escalation Engine', fontsize=13, fontweight='bold', pad=15)
+    ax.set_ylabel('Mandatory Penalty / Cooldown (Seconds - SymLog Scale)', fontsize=11, fontweight='bold')
+    ax.set_title('Project Janus Multi-Tier Defense Escalation Policy', fontsize=13, fontweight='bold', pad=15)
     ax.set_xticks(attempts)
     ax.grid(True, which="both", ls="--", alpha=0.5)
 
-    # Annotate tiers
-    ax.annotate('Tier 0: Normal (0s)', xy=(2, 0), xytext=(2, 0.15),
+    # Annotate tiers matching LockoutTier.kt / DefenseManager.kt
+    ax.annotate('Tier 0: Normal (0s)', xy=(2, 0), xytext=(1.5, 0.2),
                 arrowprops=dict(arrowstyle="->", color="black"), fontsize=9, fontweight='bold')
-    ax.annotate('Tier 1: Dynamic Throttle (500ms)', xy=(4.5, 0.5), xytext=(3.5, 2.5),
+    ax.annotate('Tier 1: Throttle (+1.5s)', xy=(4.5, 1.5), xytext=(3.0, 6.0),
                 arrowprops=dict(arrowstyle="->", color="black"), fontsize=9, fontweight='bold')
-    ax.annotate('Tier 2: Cooldown (30s HTTP 429)', xy=(6, 30), xytext=(4.5, 100),
+    ax.annotate('Tier 2: Exponential Lockout\n(30s → 60s → 120s → 300s)', xy=(7, 60), xytext=(4.8, 700),
                 arrowprops=dict(arrowstyle="->", color="black"), fontsize=9, fontweight='bold')
-    ax.annotate('Tier 3: Extended (300s)', xy=(8, 300), xytext=(6.5, 2000),
-                arrowprops=dict(arrowstyle="->", color="black"), fontsize=9, fontweight='bold')
-    ax.annotate('Tier 4: Permanent Lockout (86,400s)', xy=(10, 86400), xytext=(7.5, 25000),
+    ax.annotate('Tier 3: Critical Lockdown (86,400s)', xy=(10, 86400), xytext=(7.0, 22000),
                 arrowprops=dict(arrowstyle="->", color="black"), fontsize=9, fontweight='bold')
 
     plt.tight_layout()

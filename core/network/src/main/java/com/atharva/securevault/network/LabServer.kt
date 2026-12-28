@@ -39,11 +39,10 @@ class LabServer(
     private val _experimentStartTime = MutableStateFlow<Long?>(null)
     val experimentStartTime: StateFlow<Long?> = _experimentStartTime.asStateFlow()
 
-    private val _defenseMode = MutableStateFlow(DefenseMode.NONE)
-    val defenseMode: StateFlow<DefenseMode> = _defenseMode.asStateFlow()
+    val defenseMode: StateFlow<DefenseMode> = defenseManager.defenseMode
 
     fun setDefenseMode(mode: DefenseMode) {
-        _defenseMode.value = mode
+        defenseManager.setDefenseMode(mode)
     }
 
     fun resetAttempts() {
@@ -89,7 +88,8 @@ class LabServer(
             }
 
             // Phase 2 Defense Evaluation (Token Bucket & Persistent Lockout Check)
-            val defenseCheck = defenseManager.evaluateBeforeVerification(_defenseMode.value)
+            val activeMode = defenseMode.value
+            val defenseCheck = defenseManager.evaluateBeforeVerification(activeMode)
             if (!defenseCheck.isAllowed) {
                 val errorJson = JSONObject().apply {
                     put("error", "rate_limit_exceeded")
@@ -129,7 +129,7 @@ class LabServer(
             val success = telemetry.isSuccess
 
             // Update defense engine with result (resets or increments failure count)
-            val outcomeState = defenseManager.recordAttemptResult(success, _defenseMode.value)
+            val outcomeState = defenseManager.recordAttemptResult(success, activeMode)
 
             if (success) {
                 _vaultUnlocked.value = true

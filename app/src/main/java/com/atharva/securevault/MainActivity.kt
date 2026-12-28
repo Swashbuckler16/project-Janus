@@ -34,7 +34,10 @@ import com.atharva.securevault.network.LabServer
 import com.atharva.securevault.security.LabPinStore
 import com.atharva.securevault.security.crypto.HashAlgorithm
 import com.atharva.securevault.ui.theme.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private lateinit var labServer: LabServer
@@ -42,11 +45,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         labServer = LabServer(this, 8080)
-        labServer.resetAttempts()
 
-        // Ensure default PIN (1234) is seeded if not configured or migrated
+        // Seed default PIN (1234) only if no credential record exists yet.
+        // Do NOT reset DefenseManager state here so lockouts persist across app restarts.
         val pinStore = LabPinStore(this)
-        if (!pinStore.isConfigured() || pinStore.getConfiguredPin() == null) {
+        if (!pinStore.isConfigured()) {
             pinStore.savePin("1234", pinStore.getActiveAlgorithm())
         }
 
@@ -140,26 +143,34 @@ fun SecureVaultScreen(
     var pin by remember { mutableStateOf("") }
     var userFeedbackMessage by remember { mutableStateOf<String?>(null) }
     var isPinIncorrect by remember { mutableStateOf(false) }
+    var isVerifying by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val authenticator = remember { PinAuthenticator(context) }
+    val scope = rememberCoroutineScope()
     val defenseState by labServer.defenseManager.defenseState.collectAsState()
     val defenseMode by labServer.defenseMode.collectAsState()
 
     var remainingCooldown by remember { mutableStateOf(defenseState.remainingLockoutSeconds) }
 
-    LaunchedEffect(defenseState.remainingLockoutSeconds) {
+    LaunchedEffect(defenseState) {
         remainingCooldown = defenseState.remainingLockoutSeconds
-        while (remainingCooldown > 0) {
-            delay(1000)
-            remainingCooldown -= 1
+        if (remainingCooldown > 0L) {
+            while (remainingCooldown > 0L) {
+                delay(1000)
+                remainingCooldown = (remainingCooldown - 1L).coerceAtLeast(0L)
+            }
+            labServer.defenseManager.refreshState()
         }
     }
 
-    val isLockedOut = defenseMode == DefenseMode.ENTERPRISE_TOKEN_BUCKET &&
-        (remainingCooldown > 0 || defenseState.tier == LockoutTier.PERMANENT_LOCKOUT)
+    val isLockedOut = (defenseMode == DefenseMode.ENTERPRISE_TOKEN_BUCKET || defenseMode == DefenseMode.SLIDING_WINDOW) &&
+        (remainingCooldown > 0L || (defenseMode == DefenseMode.ENTERPRISE_TOKEN_BUCKET &&
+            defenseState.tier == LockoutTier.PERMANENT_LOCKOUT && !defenseState.isAllowed))
 
     fun onKeyClick(digit: String) {
+        if (isLockedOut || isVerifying) return
+
         if (digit == "⌫") {
             if (pin.isNotEmpty()) {
                 pin = pin.dropLast(1)
@@ -173,26 +184,52 @@ fun SecureVaultScreen(
             userFeedbackMessage = null
 
             if (newPin.length == 4) {
-                val isCorrect = authenticator.verify(newPin)
-                labServer.defenseManager.recordAttemptResult(isCorrect, defenseMode)
-
-                if (isCorrect) {
-                    isPinIncorrect = false
-                    userFeedbackMessage = null
-                    onUnlock()
-                } else {
+                val defenseCheck = labServer.defenseManager.evaluateBeforeVerification(defenseMode)
+                if (!defenseCheck.isAllowed) {
                     isPinIncorrect = true
-                    userFeedbackMessage = "Incorrect PIN, please try again"
+                    userFeedbackMessage = defenseCheck.reason ?: "Rate limit active. Please wait."
                     pin = ""
+                    return
+                }
+
+                isVerifying = true
+                if (defenseCheck.penaltyDelayMs > 0L) {
+                    userFeedbackMessage = "Throttled: verifying..."
+                }
+
+                scope.launch {
+                    if (defenseCheck.penaltyDelayMs > 0L) {
+                        delay(defenseCheck.penaltyDelayMs)
+                    }
+                    val isCorrect = withContext(Dispatchers.Default) {
+                        authenticator.verify(newPin)
+                    }
+                    val outcome = labServer.defenseManager.recordAttemptResult(isCorrect, defenseMode)
+                    isVerifying = false
+
+                    if (isCorrect) {
+                        isPinIncorrect = false
+                        userFeedbackMessage = null
+                        onUnlock()
+                    } else {
+                        isPinIncorrect = true
+                        userFeedbackMessage = if (outcome.remainingLockoutSeconds > 0L) {
+                            "Locked out for ${outcome.remainingLockoutSeconds}s"
+                        } else {
+                            "Incorrect PIN, please try again"
+                        }
+                        pin = ""
+                    }
                 }
             }
         }
     }
 
     val statusText = when {
+        isLockedOut && remainingCooldown > 0L -> "Locked out • Try again in ${remainingCooldown}s"
+        isLockedOut -> "Vault critically locked • Lab reset required"
+        isVerifying -> userFeedbackMessage ?: "Verifying..."
         userFeedbackMessage != null -> userFeedbackMessage!!
-        isLockedOut && remainingCooldown > 0 -> "Please wait ${remainingCooldown}s before trying again"
-        isLockedOut -> "Rate limit active"
         else -> "Enter your 4-digit PIN to unlock"
     }
 
@@ -351,6 +388,7 @@ fun SecureVaultScreen(
                             TactileKeycap(
                                 digit = key.digit,
                                 sublabel = key.sublabel,
+                                enabled = !isLockedOut && !isVerifying,
                                 onClick = { onKeyClick(key.digit) }
                             )
                         }
@@ -369,18 +407,22 @@ private data class KeypadKey(val digit: String, val sublabel: String)
 private fun TactileKeycap(
     digit: String,
     sublabel: String,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Button(
         onClick = onClick,
+        enabled = enabled,
         modifier = Modifier.size(74.dp),
         shape = CircleShape,
         contentPadding = PaddingValues(0.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = SlateSurface,
-            contentColor = WarmIvory
+            contentColor = WarmIvory,
+            disabledContainerColor = SlateDark,
+            disabledContentColor = SlateMuted
         ),
-        border = BorderStroke(1.dp, SlateHighlight)
+        border = BorderStroke(1.dp, if (enabled) SlateHighlight else OutlineVariantDark)
     ) {
         if (digit == "⌫") {
             Icon(

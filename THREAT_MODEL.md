@@ -64,9 +64,9 @@
 | :--- | :--- | :--- | :--- |
 | **High-Throughput Online Brute Force** | High request rate over local network or IPC | `/lab/verify` endpoint | Token-Bucket Traffic Shaper + Multi-Tier Exponential Lockout |
 | **Offline Dictionary & Rainbow Tables** | Backup extraction or disk acquisition | Credential Store (`/data/data/...`) | Hardware-backed AES-256-GCM Keystore encryption + 100k iteration PBKDF2 with unique cryptographic salt |
-| **Timing Side-Channel Analysis** | High-precision network or local clock probes | `PinVerifier` verification loop | Bitwise constant-time verification (`MessageDigest.isEqual`) with uniform synthetic pad |
-| **Credential Storage Downgrade** | Exploiting migration shims or legacy prefs | Unencrypted SharedPreferences | Active purge policy on upgrade; no unsalted hash fallback |
-| **Reboot & Tamper Bypass** | Power-cycling device to reset attempt counters | Rate Limiter memory state | Atomic disk-persisted `LockoutStateStore` with monotonic clock skew detection |
+| **Timing Side-Channel Analysis** | High-precision network or local clock probes | `PinVerifier` verification loop | Bitwise constant-time verification (`MessageDigest.isEqual`) |
+| **Credential Storage Downgrade** | Exploiting migration shims or legacy prefs | Unencrypted SharedPreferences | Active purge policy on upgrade; no unsalted hash fallback; `android:allowBackup="false"` |
+| **Reboot & Clock Tamper Bypass** | Power-cycling device or advancing system clock | Rate Limiter state | Synchronous `commit()` persistence with monotonic `SystemClock.elapsedRealtime()` enforcement and cross-reboot rollback detection |
 
 ---
 
@@ -100,8 +100,8 @@ All metrics below were collected across **19 empirical attack trials** using our
 | **Offline Unprotected SHA-256** (Extracted Database) | > 10,000,000 hashes/sec | **< 2 milliseconds** | **CRITICAL** (Instant Compromise) |
 | **Online SHA-256 (No Defense)** | ~20 requests/sec | **8.3 minutes** | **HIGH** (Trivial Network Attack) |
 | **Online Hardened PBKDF2 (No Rate Limit)** | ~2.2 requests/sec | **1.22 hours** | **MEDIUM** (Feasible Overnight) |
-| **Sliding Window Rate Limiter** (10 req/min) | 0.16 requests/sec | **16.7 hours** | **LOW** (Noticeable Delay) |
-| **Project Janus Enterprise Multi-Tier Engine** | **0 req/sec after Tier 4** | **INFINITE** (Locked out after 10 failed attempts) | **NEGLIGIBLE** (Hardware Enforced) |
+| **Sliding Window Rate Limiter** (5 req / 10s) | 0.5 requests/sec | **5.56 hours** | **LOW** (Sustained Throttling) |
+| **Project Janus Enterprise Multi-Tier Engine** | **0 req/sec after Tier 3** | **INFINITE** (24h critical lockdown at 10 failed attempts) | **NEGLIGIBLE** (Persistent Lockout) |
 
 ![Keyspace Exhaustion Projections](Python%20attack%20controller/Attack-Controller/Results/plots/keyspace_exhaustion.png)
 
@@ -110,11 +110,10 @@ All metrics below were collected across **19 empirical attack trials** using our
 When an adversary initiates a brute-force attack, the defense engine progresses through four deterministic mitigation tiers:
 
 ```
-Attempts 1-3   ──► NORMAL: Standard PBKDF2 processing (~440ms)
-Attempts 4-5   ──► THROTTLED: Dynamic +500ms jitter penalty enforced
-Attempts 6-7   ──► TEMPORARY LOCKOUT: HTTP 429 with 30s Cooldown Header
-Attempts 8-9   ──► EXTENDED LOCKOUT: HTTP 429 with 300s (5-Minute) Cooldown
-Attempt 10+    ──► PERMANENT LOCKOUT: HTTP 429 with 86,400s (24h/Wipe Required)
+Attempts 1-3   ──► Tier 0 (NORMAL): Standard PBKDF2 processing (~440ms), 0ms penalty
+Attempts 4-5   ──► Tier 1 (THROTTLED): +1,500ms artificial delay injected per attempt
+Attempts 6-9   ──► Tier 2 (TEMPORARY LOCKOUT): HTTP 429 exponential backoff (30s → 60s → 120s → 300s)
+Attempt 10+    ──► Tier 3 (PERMANENT LOCKOUT): HTTP 429 with 86,400s (24h) critical lockdown / lab reset
 ```
 
 ![Multi-Tier Escalation](Python%20attack%20controller/Attack-Controller/Results/plots/progressive_lockout_steep.png)
@@ -152,4 +151,4 @@ The migration logic was redesigned to adhere to a **Zero-Persistence Legacy Poli
 
 1. **Argon2id Memory-Hard KDF:** While PBKDF2-HMAC-SHA256 provides robust protection against CPU attacks, memory-hard functions like Argon2id provide superior resistance against FPGA and ASIC adversaries. Future phases will integrate Argon2id via Android NDK C++.
 2. **Biometric Crypto-Object Binding:** Binding biometric authentication directly to the `Cipher` object in Keystore so cryptographic keys can only be unlocked upon valid hardware biometric prompt.
-3. **Distributed IP Attack Shaping:** The current token bucket tracks client IP. In production environments, client reputation scores and global device attestation (Play Integrity API) should augment IP-based rate limiting.
+3. **Distributed IP Attack Shaping:** The current token bucket enforces a global device-wide budget. In multi-client network deployments, per-client-IP buckets, client reputation scores, and device attestation (Play Integrity API) should augment global rate limiting.

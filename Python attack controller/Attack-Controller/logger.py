@@ -3,8 +3,8 @@ from pathlib import Path
 from datetime import datetime
 
 
-RESULTS_DIR = Path("Results")
-RESULTS_DIR.mkdir(exist_ok=True)
+RESULTS_DIR = Path(__file__).parent / "Results"
+RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def create_log_file():

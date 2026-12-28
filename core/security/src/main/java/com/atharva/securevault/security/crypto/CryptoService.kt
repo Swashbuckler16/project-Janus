@@ -38,8 +38,12 @@ class CryptoService {
         keyLengthBits: Int = DERIVED_KEY_LENGTH_BITS
     ): ByteArray {
         val spec = PBEKeySpec(pin.toCharArray(), salt, iterations, keyLengthBits)
-        val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-        return factory.generateSecret(spec).encoded
+        return try {
+            val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+            factory.generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
     }
 
     /**
