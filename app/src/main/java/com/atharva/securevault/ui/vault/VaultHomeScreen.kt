@@ -1,5 +1,6 @@
-package com.atharva.securevault
+package com.atharva.securevault.ui.vault
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -22,7 +23,7 @@ import com.atharva.securevault.ui.theme.*
 
 @Composable
 fun VaultHomeScreen(
-    attempts: Int,
+    onChangePin: () -> Unit,
     onLock: () -> Unit
 ) {
     val scrollState = rememberScrollState()
@@ -31,13 +32,13 @@ fun VaultHomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(SlateDeep)
+            .systemBarsPadding()
             .verticalScroll(scrollState)
-            .padding(horizontal = 24.dp, vertical = 28.dp),
+            .padding(horizontal = 24.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Warm Emblem Container
         Box(
             modifier = Modifier
                 .size(68.dp)
@@ -65,7 +66,6 @@ fun VaultHomeScreen(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        // Subtle Warm/Cool Status Pill
         Row(
             modifier = Modifier
                 .clip(RoundedCornerShape(20.dp))
@@ -82,7 +82,7 @@ fun VaultHomeScreen(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "Hardware Protected • AES-256",
+                text = "Hardware Protected • Auto-Lock 30s",
                 color = SlateIce,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium
@@ -126,9 +126,36 @@ fun VaultHomeScreen(
             badge = "3 cards"
         )
 
-        Spacer(modifier = Modifier.height(32.dp))
+        Spacer(modifier = Modifier.height(28.dp))
 
-        // Warm Primary Action Button
+        OutlinedButton(
+            onClick = onChangePin,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = SlateSurface,
+                contentColor = WarmIvory
+            ),
+            border = BorderStroke(1.dp, SlateHighlight)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Password,
+                contentDescription = null,
+                tint = AmberLight,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "Change Vault PIN",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
         Button(
             onClick = onLock,
             modifier = Modifier

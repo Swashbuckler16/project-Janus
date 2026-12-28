@@ -1,4 +1,4 @@
-package com.atharva.securevault
+package com.atharva.securevault.lab
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -8,7 +8,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -33,6 +33,7 @@ fun CompromiseReportScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(SlateDeep)
+            .systemBarsPadding()
             .verticalScroll(scrollState)
             .padding(horizontal = 24.dp, vertical = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -75,7 +76,6 @@ fun CompromiseReportScreen(
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        // Summary Card
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -92,7 +92,7 @@ fun CompromiseReportScreen(
                 Spacer(modifier = Modifier.height(12.dp))
                 HorizontalDivider(color = OutlineVariantDark)
                 Spacer(modifier = Modifier.height(12.dp))
-                SummaryRow(label = "Response Time", value = "${responseTime} ms")
+                SummaryRow(label = "Response Time", value = "$responseTime ms")
             }
         }
 

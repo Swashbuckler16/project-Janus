@@ -28,11 +28,11 @@ jobs:
       - name: Grant Execute Permission for Gradlew
         run: chmod +x gradlew
 
-      - name: Run Multi-Module Unit Tests
-        run: ./gradlew testDebugUnitTest --continue --stacktrace
+      - name: Run Multi-Module & Multi-Flavor Unit Tests
+        run: ./gradlew :core:security:testDebugUnitTest :core:defense:testDebugUnitTest :app:testProdDebugUnitTest :app:testLabDebugUnitTest --continue --stacktrace
 
-      - name: Assemble Debug APK
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Assemble Prod & Lab Debug APKs
+        run: ./gradlew :app:assembleProdDebug :app:assembleLabDebug --stacktrace
 
       - name: Upload Test Reports
         if: always()
@@ -44,12 +44,12 @@ jobs:
             core/*/build/reports/tests/
           retention-days: 7
 
-      - name: Upload Debug APK
+      - name: Upload Debug APKs
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: project-janus-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: project-janus-debug-apks
+          path: app/build/outputs/apk/*/debug/*.apk
           retention-days: 14
 
   python-controller-test:
