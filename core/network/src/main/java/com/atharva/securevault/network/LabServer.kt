@@ -4,6 +4,8 @@ import android.content.Context
 import com.atharva.securevault.DefenseMode
 import com.atharva.securevault.authentication.PinAuthenticator
 import com.atharva.securevault.defense.DefenseManager
+import com.atharva.securevault.security.LabPinStore
+import com.atharva.securevault.security.crypto.HashAlgorithm
 import com.atharva.securevault.security.domain.VerificationResult
 import fi.iki.elonen.NanoHTTPD
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,14 +15,48 @@ import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Embedded research verification daemon running within the Android process on port 8080.
- * Regulated by [DefenseManager] enforcing token-bucket rate limiting and multi-tier progressive lockouts.
+ * Control-plane delegate allowing authenticated lab clients to inspect and reconfigure
+ * KDF algorithm and target PIN between automated benchmark runs.
+ */
+interface LabControlDelegate {
+    fun getActiveAlgorithm(): HashAlgorithm
+    fun isHardwareBacked(): Boolean
+    fun configurePin(pin: String, algorithm: HashAlgorithm)
+}
+
+private class AndroidLabControlDelegate(context: Context) : LabControlDelegate {
+    private val pinStore = LabPinStore(context)
+
+    override fun getActiveAlgorithm(): HashAlgorithm = pinStore.getActiveAlgorithm()
+    override fun isHardwareBacked(): Boolean = pinStore.isHardwareProtected()
+    override fun configurePin(pin: String, algorithm: HashAlgorithm) {
+        pinStore.savePin(pin, algorithm, persistPlaintextForLab = true)
+    }
+}
+
+/**
+ * Embedded research verification daemon running within the Android 'lab' flavor on port 8080.
+ *
+ * Public target endpoint:
+ * - POST /lab/verify { "pin": "0000" }
+ *
+ * Authenticated lab automation control endpoints (require header `X-Lab-Pin: 2468`):
+ * - GET  /lab/status
+ * - POST /lab/configure { "targetPin": "0042", "algorithm": "PBKDF2_HMAC_SHA256", "defenseMode": "ENTERPRISE_TOKEN_BUCKET", "reset": true }
+ * - POST /lab/reset
  */
 class LabServer(
     port: Int = 8080,
     val defenseManager: DefenseManager,
-    private val verifyPin: (String) -> VerificationResult
+    private val verifyPin: (String) -> VerificationResult,
+    private val controlDelegate: LabControlDelegate? = null,
+    private val labControlPin: String = DEFAULT_LAB_CONTROL_PIN
 ) : NanoHTTPD(port) {
+
+    companion object {
+        const val HEADER_LAB_PIN = "x-lab-pin"
+        const val DEFAULT_LAB_CONTROL_PIN = "2468"
+    }
 
     constructor(
         context: Context,
@@ -29,13 +65,18 @@ class LabServer(
     ) : this(
         port = port,
         defenseManager = defenseManager,
-        verifyPin = PinAuthenticator(context)::verifyWithTelemetry
+        verifyPin = PinAuthenticator(context)::verifyWithTelemetry,
+        controlDelegate = AndroidLabControlDelegate(context)
     )
 
     private val attemptCounter = AtomicInteger(0)
+    private val blockedCounter = AtomicInteger(0)
 
     private val _attempts = MutableStateFlow(0)
     val attempts: StateFlow<Int> = _attempts.asStateFlow()
+
+    private val _blockedAttempts = MutableStateFlow(0)
+    val blockedAttempts: StateFlow<Int> = _blockedAttempts.asStateFlow()
 
     private val _vaultUnlocked = MutableStateFlow(false)
     val vaultUnlocked: StateFlow<Boolean> = _vaultUnlocked.asStateFlow()
@@ -57,7 +98,9 @@ class LabServer(
 
     fun resetAttempts() {
         attemptCounter.set(0)
+        blockedCounter.set(0)
         _attempts.value = 0
+        _blockedAttempts.value = 0
         _vaultUnlocked.value = false
         _successfulAttempt.value = 0
         _lastResponseTime.value = 0
@@ -66,20 +109,97 @@ class LabServer(
     }
 
     override fun serve(session: IHTTPSession): Response {
-        if (session.uri != "/lab/verify") {
-            return newFixedLengthResponse(
-                Response.Status.NOT_FOUND,
-                "application/json",
-                """{"error":"endpoint_not_found"}"""
-            )
+        return when (session.uri) {
+            "/lab/verify" -> handleVerify(session)
+            "/lab/status" -> handleStatus(session)
+            "/lab/configure" -> handleConfigure(session)
+            "/lab/reset" -> handleReset(session)
+            else -> jsonResponse(Response.Status.NOT_FOUND, """{"error":"endpoint_not_found"}""")
+        }
+    }
+
+    private fun isAuthorizedControlRequest(session: IHTTPSession): Boolean {
+        val provided = session.headers[HEADER_LAB_PIN]
+            ?: session.headers.entries.firstOrNull { it.key.equals(HEADER_LAB_PIN, ignoreCase = true) }?.value
+        return provided == labControlPin
+    }
+
+    private fun handleStatus(session: IHTTPSession): Response {
+        if (session.method != Method.GET) {
+            return jsonResponse(Response.Status.METHOD_NOT_ALLOWED, """{"error":"GET_required"}""")
+        }
+        if (!isAuthorizedControlRequest(session)) {
+            return jsonResponse(Response.Status.UNAUTHORIZED, """{"error":"unauthorized_lab_control"}""")
+        }
+        return jsonResponse(Response.Status.OK, buildStatusJson().toString())
+    }
+
+    private fun handleReset(session: IHTTPSession): Response {
+        if (session.method != Method.POST) {
+            return jsonResponse(Response.Status.METHOD_NOT_ALLOWED, """{"error":"POST_required"}""")
+        }
+        if (!isAuthorizedControlRequest(session)) {
+            return jsonResponse(Response.Status.UNAUTHORIZED, """{"error":"unauthorized_lab_control"}""")
+        }
+        resetAttempts()
+        return jsonResponse(Response.Status.OK, buildStatusJson().put("reset", true).toString())
+    }
+
+    private fun handleConfigure(session: IHTTPSession): Response {
+        if (session.method != Method.POST) {
+            return jsonResponse(Response.Status.METHOD_NOT_ALLOWED, """{"error":"POST_required"}""")
+        }
+        if (!isAuthorizedControlRequest(session)) {
+            return jsonResponse(Response.Status.UNAUTHORIZED, """{"error":"unauthorized_lab_control"}""")
         }
 
+        return try {
+            val files = HashMap<String, String>()
+            session.parseBody(files)
+            val body = files["postData"] ?: "{}"
+            val json = JSONObject(body)
+
+            if (json.has("defenseMode")) {
+                val modeName = json.getString("defenseMode")
+                val parsedMode = runCatching { DefenseMode.valueOf(modeName) }.getOrNull()
+                    ?: return jsonResponse(Response.Status.BAD_REQUEST, """{"error":"invalid_defense_mode"}""")
+                setDefenseMode(parsedMode)
+            }
+
+            val requestedPin = json.optString("targetPin", "")
+            val requestedAlgoName = json.optString("algorithm", "")
+
+            if (requestedPin.isNotEmpty() || requestedAlgoName.isNotEmpty()) {
+                val delegate = controlDelegate
+                    ?: return jsonResponse(Response.Status.BAD_REQUEST, """{"error":"control_delegate_unavailable"}""")
+
+                val algorithm = if (requestedAlgoName.isNotEmpty()) {
+                    runCatching { HashAlgorithm.valueOf(requestedAlgoName) }.getOrNull()
+                        ?: return jsonResponse(Response.Status.BAD_REQUEST, """{"error":"invalid_algorithm"}""")
+                } else {
+                    delegate.getActiveAlgorithm()
+                }
+
+                val pinToApply = requestedPin.ifEmpty { "1234" }
+                if (!pinToApply.matches(Regex("\\d{4}"))) {
+                    return jsonResponse(Response.Status.BAD_REQUEST, """{"error":"pin_must_be_4_digits"}""")
+                }
+                delegate.configurePin(pinToApply, algorithm)
+            }
+
+            if (json.optBoolean("reset", true)) {
+                resetAttempts()
+            }
+
+            jsonResponse(Response.Status.OK, buildStatusJson().put("configured", true).toString())
+        } catch (e: Exception) {
+            jsonResponse(Response.Status.BAD_REQUEST, """{"error":"invalid_configure_request"}""")
+        }
+    }
+
+    private fun handleVerify(session: IHTTPSession): Response {
         if (session.method != Method.POST) {
-            return newFixedLengthResponse(
-                Response.Status.METHOD_NOT_ALLOWED,
-                "application/json",
-                """{"error":"POST_required"}"""
-            )
+            return jsonResponse(Response.Status.METHOD_NOT_ALLOWED, """{"error":"POST_required"}""")
         }
 
         return try {
@@ -90,17 +210,14 @@ class LabServer(
             val pin = json.optString("pin", "")
 
             if (!pin.matches(Regex("\\d{4}"))) {
-                return newFixedLengthResponse(
-                    Response.Status.BAD_REQUEST,
-                    "application/json",
-                    """{"error":"pin_must_be_4_digits"}"""
-                )
+                return jsonResponse(Response.Status.BAD_REQUEST, """{"error":"pin_must_be_4_digits"}""")
             }
 
             // Phase 2 Defense Evaluation (Token Bucket & Persistent Lockout Check)
             val activeMode = defenseMode.value
             val defenseCheck = defenseManager.evaluateBeforeVerification(activeMode)
             if (!defenseCheck.isAllowed) {
+                _blockedAttempts.value = blockedCounter.incrementAndGet()
                 val errorJson = JSONObject().apply {
                     put("error", "rate_limit_exceeded")
                     put("tier", defenseCheck.tier.name)
@@ -138,7 +255,6 @@ class LabServer(
             val telemetry = verifyPin(pin)
             val success = telemetry.isSuccess
 
-            // Update defense engine with result (resets or increments failure count)
             val outcomeState = defenseManager.recordAttemptResult(success, activeMode)
 
             if (success) {
@@ -163,18 +279,29 @@ class LabServer(
                 put("remainingTokens", outcomeState.remainingTokens)
             }
 
-            newFixedLengthResponse(
-                Response.Status.OK,
-                "application/json",
-                response.toString()
-            )
-
+            jsonResponse(Response.Status.OK, response.toString())
         } catch (e: Exception) {
-            newFixedLengthResponse(
-                Response.Status.BAD_REQUEST,
-                "application/json",
-                """{"error":"invalid_request"}"""
-            )
+            jsonResponse(Response.Status.BAD_REQUEST, """{"error":"invalid_request"}""")
         }
+    }
+
+    private fun buildStatusJson(): JSONObject {
+        val state = defenseManager.refreshState()
+        return JSONObject().apply {
+            put("defenseMode", defenseMode.value.name)
+            put("algorithm", controlDelegate?.getActiveAlgorithm()?.name ?: "UNKNOWN")
+            put("hardwareBacked", controlDelegate?.isHardwareBacked() ?: false)
+            put("tier", state.tier.name)
+            put("failedAttempts", state.failedAttempts)
+            put("remainingLockoutSeconds", state.remainingLockoutSeconds)
+            put("remainingTokens", state.remainingTokens)
+            put("totalRequests", _attempts.value)
+            put("blockedRequests", _blockedAttempts.value)
+            put("vaultUnlocked", _vaultUnlocked.value)
+        }
+    }
+
+    private fun jsonResponse(status: Response.Status, body: String): Response {
+        return newFixedLengthResponse(status, "application/json", body)
     }
 }
