@@ -29,6 +29,7 @@ class AndroidKeyStoreKeyWrapper(
 interface DekStorage {
     fun loadWrappedDek(): ByteArray?
     fun saveWrappedDek(wrappedDek: ByteArray)
+    fun clearWrappedDek() {}
 }
 
 class SharedPreferencesDekStorage(context: Context) : DekStorage {
@@ -50,6 +51,10 @@ class SharedPreferencesDekStorage(context: Context) : DekStorage {
     override fun saveWrappedDek(wrappedDek: ByteArray) {
         val encoded = Base64.encodeToString(wrappedDek, Base64.NO_WRAP)
         prefs.edit().putString(KEY_WRAPPED_DEK, encoded).commit()
+    }
+
+    override fun clearWrappedDek() {
+        prefs.edit().remove(KEY_WRAPPED_DEK).commit()
     }
 }
 
@@ -104,6 +109,17 @@ class VaultCryptoEngine(
         synchronized(lock) {
             activeDek?.fill(0)
             activeDek = null
+        }
+    }
+
+    /**
+     * Cryptographically destroys the active DEK and wipes the persisted wrapped DEK.
+     */
+    fun destroyKeys() {
+        synchronized(lock) {
+            activeDek?.fill(0)
+            activeDek = null
+            dekStorage.clearWrappedDek()
         }
     }
 

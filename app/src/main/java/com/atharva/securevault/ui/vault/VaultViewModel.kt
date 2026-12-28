@@ -8,8 +8,13 @@ import com.atharva.securevault.session.VaultSessionManager
 import com.atharva.securevault.session.VaultSettingsStore
 import com.atharva.securevault.util.SecureClipboardManager
 import com.atharva.securevault.vault.EncryptedVaultRepository
+import com.atharva.securevault.vault.audit.AuditChainStatus
+import com.atharva.securevault.vault.audit.SecurityAuditEntry
+import com.atharva.securevault.vault.audit.SecurityAuditLog
+import com.atharva.securevault.vault.audit.SecurityEventType
 import com.atharva.securevault.vault.audit.VaultSecurityAuditor
 import com.atharva.securevault.vault.audit.VaultSecurityReport
+import com.atharva.securevault.vault.backup.CsvCredentialImporter
 import com.atharva.securevault.vault.backup.VaultBackupManager
 import com.atharva.securevault.vault.crypto.PasswordConfig
 import com.atharva.securevault.vault.crypto.PasswordGenerator
@@ -50,7 +55,18 @@ data class VaultUiState(
     val isHardwareBacked: Boolean = false,
     val securityReport: VaultSecurityReport = VaultSecurityReport(100, 0, 0, 0, 0, emptyList()),
     val autoLockOption: AutoLockOption = AutoLockOption.SECONDS_30,
+    val selfDestructEnabled: Boolean = false,
+    val auditEntries: List<SecurityAuditEntry> = emptyList(),
+    val auditChainStatus: AuditChainStatus = AuditChainStatus(isIntact = true, totalEntries = 0),
     val isBackupBusy: Boolean = false
+)
+
+private data class SecurityPreferencesSnapshot(
+    val autoLockOption: AutoLockOption,
+    val selfDestructEnabled: Boolean,
+    val auditEntries: List<SecurityAuditEntry>,
+    val auditChainStatus: AuditChainStatus,
+    val isBackupBusy: Boolean
 )
 
 private data class FilterCriteria(
@@ -66,6 +82,7 @@ class VaultViewModel(
     private val totpGenerator: TotpGenerator,
     private val backupManager: VaultBackupManager,
     private val securityAuditor: VaultSecurityAuditor,
+    private val auditLog: SecurityAuditLog,
     private val clipboardManager: SecureClipboardManager,
     private val settingsStore: VaultSettingsStore,
     private val sessionManager: VaultSessionManager,
@@ -95,14 +112,23 @@ class VaultViewModel(
             FilterCriteria(query, cat, favOnly, sort)
         }
 
+        val securityFlow = combine(
+            settingsStore.autoLockOption,
+            settingsStore.selfDestructEnabled,
+            auditLog.entries,
+            auditLog.chainStatus,
+            isBackupBusy
+        ) { lockOpt, selfDestruct, entries, chain, busy ->
+            SecurityPreferencesSnapshot(lockOpt, selfDestruct, entries, chain, busy)
+        }
+
         viewModelScope.launch {
             combine(
                 repository.items,
                 repository.trashedItems,
                 criteriaFlow,
-                settingsStore.autoLockOption,
-                isBackupBusy
-            ) { allItems, trashed, criteria, lockOption, busy ->
+                securityFlow
+            ) { allItems, trashed, criteria, sec ->
                 val counts = VaultCategory.entries.associateWith { cat ->
                     allItems.count { it.category == cat }
                 }
@@ -143,8 +169,11 @@ class VaultViewModel(
                     searchQuery = criteria.query,
                     isHardwareBacked = isHardwareBacked,
                     securityReport = securityAuditor.analyze(allItems),
-                    autoLockOption = lockOption,
-                    isBackupBusy = busy
+                    autoLockOption = sec.autoLockOption,
+                    selfDestructEnabled = sec.selfDestructEnabled,
+                    auditEntries = sec.auditEntries,
+                    auditChainStatus = sec.auditChainStatus,
+                    isBackupBusy = sec.isBackupBusy
                 )
             }.collect { state ->
                 _uiState.value = state
@@ -178,11 +207,20 @@ class VaultViewModel(
         _messages.tryEmit("Auto-lock updated to ${option.label}")
     }
 
+    fun setSelfDestructEnabled(enabled: Boolean) {
+        settingsStore.setSelfDestructEnabled(enabled)
+        _messages.tryEmit(
+            if (enabled) "Self-destruct armed (wipes vault on 10 failed attempts)"
+            else "Self-destruct policy disabled"
+        )
+    }
+
     fun saveItem(item: VaultItem) {
         viewModelScope.launch {
             val saved = withContext(ioDispatcher) {
                 repository.saveItem(item)
             }
+            auditLog.record(SecurityEventType.ITEM_SAVED, "${saved.category.shortLabel}: ${saved.title}")
             _messages.tryEmit("Encrypted & saved \"${saved.title}\"")
         }
     }
@@ -207,6 +245,7 @@ class VaultViewModel(
                 repository.moveToTrash(item.id)
             }
             if (moved) {
+                auditLog.record(SecurityEventType.ITEM_TRASHED, item.title)
                 _messages.tryEmit("Moved \"${item.title}\" to Trash (30-day recovery)")
             }
         }
@@ -275,9 +314,11 @@ class VaultViewModel(
         viewModelScope.launch {
             isBackupBusy.value = true
             try {
+                val count = repository.items.value.size
                 val encryptedJson = withContext(ioDispatcher) {
                     backupManager.exportEncryptedBackup(repository.items.value, passphrase)
                 }
+                auditLog.record(SecurityEventType.BACKUP_EXPORTED, "$count items (.janusvault)")
                 onEncryptedJsonReady(encryptedJson)
             } catch (e: Exception) {
                 _messages.tryEmit(e.message ?: "Backup encryption failed")
@@ -296,6 +337,7 @@ class VaultViewModel(
                     items.forEach { repository.saveItem(it) }
                     items.size
                 }
+                auditLog.record(SecurityEventType.BACKUP_IMPORTED, "$importedCount items restored")
                 _messages.tryEmit("Restored $importedCount encrypted items")
             } catch (e: Exception) {
                 _messages.tryEmit(e.message ?: "Import failed")
@@ -303,6 +345,45 @@ class VaultViewModel(
                 isBackupBusy.value = false
             }
         }
+    }
+
+    fun importCsvCredentials(csvContent: String) {
+        viewModelScope.launch {
+            isBackupBusy.value = true
+            try {
+                val result = withContext(ioDispatcher) {
+                    val parsed = CsvCredentialImporter.parseCsv(csvContent, repository.items.value)
+                    parsed.items.forEach { repository.saveItem(it) }
+                    parsed
+                }
+                auditLog.record(
+                    SecurityEventType.CSV_IMPORTED,
+                    "${result.items.size} imported (${result.skippedDuplicates} duplicates skipped)"
+                )
+                _messages.tryEmit(
+                    "Imported ${result.items.size} logins" +
+                        if (result.skippedDuplicates > 0) " (${result.skippedDuplicates} duplicates skipped)" else ""
+                )
+            } catch (e: Exception) {
+                _messages.tryEmit(e.message ?: "CSV import failed")
+            } finally {
+                isBackupBusy.value = false
+            }
+        }
+    }
+
+    fun emergencyWipeVault(onCompleted: () -> Unit) {
+        viewModelScope.launch {
+            val wipedCount = withContext(ioDispatcher) {
+                repository.wipeAllVaultData()
+            }
+            auditLog.record(SecurityEventType.SELF_DESTRUCT_WIPED, "Manual wipe ($wipedCount records destroyed)")
+            onCompleted()
+        }
+    }
+
+    fun verifyAuditChain() {
+        auditLog.verifyIntegrity()
     }
 
     fun notifyMessage(message: String) {
@@ -316,6 +397,7 @@ class VaultViewModel(
             totpGenerator: TotpGenerator,
             backupManager: VaultBackupManager,
             securityAuditor: VaultSecurityAuditor,
+            auditLog: SecurityAuditLog,
             clipboardManager: SecureClipboardManager,
             settingsStore: VaultSettingsStore,
             sessionManager: VaultSessionManager,
@@ -329,6 +411,7 @@ class VaultViewModel(
                     totpGenerator = totpGenerator,
                     backupManager = backupManager,
                     securityAuditor = securityAuditor,
+                    auditLog = auditLog,
                     clipboardManager = clipboardManager,
                     settingsStore = settingsStore,
                     sessionManager = sessionManager,

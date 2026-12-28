@@ -18,6 +18,7 @@ import com.atharva.securevault.ui.setup.PinSetupScreen
 import com.atharva.securevault.ui.setup.PinSetupViewModel
 import com.atharva.securevault.ui.vault.VaultHomeScreen
 import com.atharva.securevault.ui.vault.VaultViewModel
+import com.atharva.securevault.vault.audit.SecurityEventType
 
 object VaultRoutes {
     const val ONBOARDING_SETUP = "onboarding_setup"
@@ -96,7 +97,10 @@ fun VaultNavHost(container: AppContainer) {
             val lockViewModel: LockViewModel = viewModel(
                 factory = LockViewModel.factory(
                     defenseManager = container.defenseManager,
-                    pinAuthenticator = container.pinAuthenticator
+                    pinAuthenticator = container.pinAuthenticator,
+                    auditLog = container.auditLog,
+                    isSelfDestructEnabled = { container.settingsStore.selfDestructEnabled.value },
+                    onSelfDestructTriggered = { container.vaultRepository.wipeAllVaultData() }
                 )
             )
             LockScreen(
@@ -104,11 +108,13 @@ fun VaultNavHost(container: AppContainer) {
                 isLabAvailable = container.labBridge.isLabAvailable,
                 biometricController = container.biometricController,
                 onUnlocked = {
+                    container.auditLog.record(SecurityEventType.VAULT_UNLOCKED, "PIN verified")
                     container.labBridge.clearLabSession()
                     unlockVaultAndNavigateHome(VaultRoutes.LOCK)
                 },
                 onBiometricUnlocked = {
                     container.defenseManager.recordAttemptResult(isSuccess = true)
+                    container.auditLog.record(SecurityEventType.BIOMETRIC_UNLOCKED, "Hardware CryptoObject verified")
                     container.labBridge.clearLabSession()
                     unlockVaultAndNavigateHome(VaultRoutes.LOCK)
                 },
@@ -128,6 +134,7 @@ fun VaultNavHost(container: AppContainer) {
                     totpGenerator = container.totpGenerator,
                     backupManager = container.backupManager,
                     securityAuditor = container.securityAuditor,
+                    auditLog = container.auditLog,
                     clipboardManager = container.clipboardManager,
                     settingsStore = container.settingsStore,
                     sessionManager = container.sessionManager,
@@ -161,6 +168,7 @@ fun VaultNavHost(container: AppContainer) {
                     totpGenerator = container.totpGenerator,
                     backupManager = container.backupManager,
                     securityAuditor = container.securityAuditor,
+                    auditLog = container.auditLog,
                     clipboardManager = container.clipboardManager,
                     settingsStore = container.settingsStore,
                     sessionManager = container.sessionManager,

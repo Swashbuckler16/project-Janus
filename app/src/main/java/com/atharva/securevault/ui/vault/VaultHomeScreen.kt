@@ -78,10 +78,29 @@ fun VaultHomeScreen(
     var showCreateDialog by remember { mutableStateOf(false) }
     var showHealthDialog by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
+    var showAuditTimelineDialog by remember { mutableStateOf(false) }
     var showTrashDialog by remember { mutableStateOf(false) }
     var showExportPassphraseDialog by remember { mutableStateOf(false) }
     var pendingExportJson by remember { mutableStateOf<String?>(null) }
     var pendingImportJson by remember { mutableStateOf<String?>(null) }
+
+    val openCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.onSuccess { content ->
+                if (!content.isNullOrBlank()) {
+                    viewModel.importCsvCredentials(content)
+                } else {
+                    viewModel.notifyMessage("Selected CSV file is empty")
+                }
+            }.onFailure {
+                viewModel.notifyMessage("Unable to read CSV file")
+            }
+        }
+    }
 
     val createBackupLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -509,6 +528,9 @@ fun VaultHomeScreen(
             biometricEnabled = biometricEnabled,
             autofillSupported = autofillSupported,
             autofillEnabled = autofillEnabled,
+            selfDestructEnabled = uiState.selfDestructEnabled,
+            auditChainIntact = uiState.auditChainStatus.isIntact,
+            auditEntryCount = uiState.auditChainStatus.totalEntries,
             isBackupBusy = uiState.isBackupBusy,
             trashCount = uiState.trashedItems.size,
             onSelectAutoLock = viewModel::setAutoLockOption,
@@ -523,6 +545,12 @@ fun VaultHomeScreen(
                         }
                     }
                 }
+            },
+            onToggleSelfDestruct = viewModel::setSelfDestructEnabled,
+            onOpenAuditTimeline = {
+                showSettingsDialog = false
+                viewModel.verifyAuditChain()
+                showAuditTimelineDialog = true
             },
             onOpenAutofillSettings = {
                 showSettingsDialog = false
@@ -546,11 +574,29 @@ fun VaultHomeScreen(
                 showSettingsDialog = false
                 openBackupLauncher.launch(arrayOf("application/json", "*/*"))
             },
+            onImportCsv = {
+                showSettingsDialog = false
+                openCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/*", "*/*"))
+            },
+            onEmergencyWipe = {
+                showSettingsDialog = false
+                viewModel.emergencyWipeVault {
+                    onLock()
+                }
+            },
             onChangePin = {
                 showSettingsDialog = false
                 onChangePin()
             },
             onDismiss = { showSettingsDialog = false }
+        )
+    }
+
+    if (showAuditTimelineDialog) {
+        SecurityAuditTimelineDialog(
+            entries = uiState.auditEntries,
+            chainStatus = uiState.auditChainStatus,
+            onDismiss = { showAuditTimelineDialog = false }
         )
     }
 

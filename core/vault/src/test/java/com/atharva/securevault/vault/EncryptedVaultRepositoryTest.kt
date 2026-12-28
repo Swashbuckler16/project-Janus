@@ -183,5 +183,12 @@ class EncryptedVaultRepositoryTest {
         repo.unlockVault(nowMs = t0 + EncryptedVaultRepository.TRASH_RETENTION_MS + 10_000L)
         assertEquals(1, repo.items.value.size)
         assertTrue(repo.trashedItems.value.isEmpty())
+
+        // Emergency wipe destroys all stored rows and wrapped DEK
+        val wiped = repo.wipeAllVaultData()
+        assertEquals(1, wiped)
+        assertEquals(0, store.count())
+        assertFalse(repo.isUnlocked.value)
+        assertTrue(repo.items.value.isEmpty())
     }
 }

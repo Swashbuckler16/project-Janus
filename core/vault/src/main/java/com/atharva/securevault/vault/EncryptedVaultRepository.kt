@@ -173,6 +173,25 @@ class EncryptedVaultRepository(
         }
     }
 
+    /**
+     * Emergency cryptographic wipe: deletes all persisted encrypted rows, zeroes the active DEK,
+     * destroys the wrapped DEK, and clears all in-memory StateFlows.
+     */
+    fun wipeAllVaultData(): Int {
+        synchronized(lock) {
+            val records = recordStore.getAll()
+            var removed = 0
+            for (record in records) {
+                if (recordStore.deleteById(record.id)) removed++
+            }
+            cryptoEngine.destroyKeys()
+            _isUnlocked.value = false
+            _items.value = emptyList()
+            _trashedItems.value = emptyList()
+            return removed
+        }
+    }
+
     private fun purgeExpiredTrashLocked(nowMs: Long) {
         val all = loadAllDecryptedLocked()
         for (item in all) {

@@ -66,11 +66,11 @@ graph TD
 
 ### 1. Zero-Knowledge Vault with Envelope Encryption (`:core:vault`)
 - **KEK / DEK Hierarchy:** Hardware-backed Android Keystore AES-256-GCM Key Encryption Key (`project_janus_master_key`) wraps a random 256-bit Data Encryption Key (DEK).
-- **Per-Record Authenticated Encryption + AAD:** Every Password, Secure Note, and Card is serialized and encrypted with a fresh random 96-bit IV and **Additional Authenticated Data (AAD)** bound to `recordId|category|v1`—preventing ciphertext-swapping across SQLite rows (`AEADBadTagException`).
-- **Zero Plaintext Metadata on Disk:** SQLite stores only `(id, category, encrypted_payload, timestamps)`—titles, usernames, URLs, and secrets never touch disk in plaintext.
-- **Portable Encrypted Backups (`.janusvault`):** Passphrase-encrypted export/import via Android Storage Access Framework (zero storage permissions) using **PBKDF2-HMAC-SHA256 (210,000 rounds, OWASP recommended)** + AES-256-GCM with header-bound AAD against KDF downgrade and tampering.
-- **RFC 6238 Live TOTP 2FA & Offline Security Audit:** Generates live 6-digit TOTP codes with countdown progress bars from Base32 secrets, and runs an in-memory Vault Health Audit scoring password entropy, SHA-256 reuse detection, and 2FA coverage.
-- **Active Memory Eviction:** Locking the vault (manually or via configurable `0s / 30s / 1m / 5m` `ProcessLifecycleOwner` background auto-lock) immediately zeroes the in-memory DEK byte array (`fill(0)`), clears the decrypted `StateFlow` item list, and wipes owned secrets from the clipboard.
+- **Per-Record Authenticated Encryption + AAD:** Every item across **5 rich categories** (**Logins**, **Payment Cards** with Visa/Mastercard/Amex/Discover/RuPay & ISO 7812 Luhn validation, **Identities**, **Developer API Keys**, and **Secure Notes**) is encrypted with a fresh 96-bit IV and **AAD bound to `recordId|category|v1`**—preventing ciphertext-swapping across SQLite rows.
+- **Power-User Vault Capabilities:** Automatic **Password History** (archives previous passwords on update), dual **16-char Random + Diceware Passphrase Generator**, Favorites pinning, Tags, Sorting, and a **30-day encrypted Soft-Delete Trash Bin**.
+- **Android System `AutofillService` & Live 2FA Authenticator Hub:** Full `AutofillService` (`API 26+`) with `AssistStructure` domain/package matching gated behind PIN/Biometric unlock, plus a dedicated **2FA Authenticator Hub** supporting live RFC 6238 TOTP codes and **`otpauth://totp/...` URIs** (`SHA1`/`SHA256`/`SHA512`, 6/8 digits).
+- **Portable Backups & Migration (Zero Storage Permissions):** Passphrase-encrypted `.janusvault` export/import (**210k PBKDF2-HMAC-SHA256** + AES-256-GCM + header-bound AAD) and an RFC 4180 **Chrome / Bitwarden CSV Importer** via Android Storage Access Framework.
+- **Tamper-Evident Security Audit Timeline & Emergency Wipe:** Records auth/lockout/vault events in a **SHA-256 hash-chained log** with live integrity verification (`SHA-256 Verified ✓`), paired with an offline Vault Health Score, opt-in **Self-Destruct on Tier 3 Lockout**, and active DEK + clipboard wiping on configurable `0s / 30s / 1m / 5m` background auto-lock.
 
 ### 2. Hardware-Bound Biometric `CryptoObject` (`:core:security`)
 - `BiometricCryptoManager` creates a dedicated Keystore AES-256-GCM key with `setUserAuthenticationRequired(true)`, `AUTH_BIOMETRIC_STRONG` (Class 3 per-use hardware auth), and `setInvalidatedByBiometricEnrollment(true)`.
@@ -153,21 +153,26 @@ python -m unittest discover -p "test_*.py" -v
 ./gradlew :app:installLabDebug
 ```
 
-### 3. Run Adversarial Benchmarks (`lab` Flavor Only)
+### 3. Run Adversarial Benchmarks & Timing Analysis (`lab` Flavor Only)
 
-1. Launch **Project Janus Lab**, tap **Security Lab**, and enter lab bench passkey `2468`.
-2. Configure the target 4-digit PIN, KDF (`PBKDF2` or `SHA-256`), and Defense Policy.
-3. Run the Python controller over local Wi-Fi or `adb forward tcp:8080 tcp:8080`:
+1. Launch **Project Janus Lab**, tap **Security Lab**, and enter lab bench passkey `2468` to view the **Live Attack Monitor** (auto-detected local IPv4, live Token Bucket gauge, HTTP 429 block counters, and real-time probe feed).
+2. Connect over local Wi-Fi or `adb forward tcp:8080 tcp:8080` and run any attack mode from the Python controller:
 
 ```bash
 cd "Python attack controller/Attack-Controller"
 pip install -r requirements.txt
 
-# Run controlled enumeration with HTTP 429 awareness & auto-generated PDF audit report
-python main.py --ip 127.0.0.1 --port 8080 --start 0 --end 100 --pdf
+# 1. One-command automated 4-scenario benchmark suite (auto-configures device via X-Lab-Pin)
+python run_benchmark_suite.py --ip 127.0.0.1 --port 8080 --pdf
 
-# Regenerate benchmark figures from Results/
-python analyze_results.py
+# 2. Smart frequency-ranked dictionary attack (Top leaked PINs + birth years)
+python main.py --ip 127.0.0.1 --port 8080 --strategy dictionary --max-attempts 50 --pdf
+
+# 3. Multi-threaded concurrent burst flood stress test (TokenBucket verification)
+python main.py --ip 127.0.0.1 --port 8080 --strategy concurrent --workers 8 --start 0 --end 19
+
+# 4. Dudect / Welch's t-test timing side-channel evaluation (Legacy SHA-256 vs PBKDF2)
+python timing_attack.py --ip 127.0.0.1 --port 8080 --compare-modes --plot
 ```
 
 ---

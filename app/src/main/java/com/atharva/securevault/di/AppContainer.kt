@@ -11,6 +11,8 @@ import com.atharva.securevault.session.VaultSessionManager
 import com.atharva.securevault.session.VaultSettingsStore
 import com.atharva.securevault.util.SecureClipboardManager
 import com.atharva.securevault.vault.EncryptedVaultRepository
+import com.atharva.securevault.vault.audit.SecurityAuditLog
+import com.atharva.securevault.vault.audit.SecurityEventType
 import com.atharva.securevault.vault.audit.VaultSecurityAuditor
 import com.atharva.securevault.vault.backup.VaultBackupManager
 import com.atharva.securevault.vault.crypto.PasswordGenerator
@@ -30,6 +32,7 @@ class AppContainer(context: Context) {
     val totpGenerator: TotpGenerator = TotpGenerator()
     val backupManager: VaultBackupManager = VaultBackupManager()
     val securityAuditor: VaultSecurityAuditor = VaultSecurityAuditor(passwordGenerator, totpGenerator)
+    val auditLog: SecurityAuditLog = SecurityAuditLog(appContext)
     val clipboardManager: SecureClipboardManager = SecureClipboardManager(appContext)
     val biometricController: BiometricPromptController = BiometricPromptController(appContext)
     val settingsStore: VaultSettingsStore = VaultSettingsStore(appContext)
@@ -39,6 +42,7 @@ class AppContainer(context: Context) {
         onLocked = {
             vaultRepository.lockVault()
             clipboardManager.clearIfStillOwned()
+            auditLog.record(SecurityEventType.VAULT_LOCKED, "DEK zeroed & state evicted")
         }
     )
 

@@ -7,6 +7,8 @@ import com.atharva.securevault.DefenseMode
 import com.atharva.securevault.authentication.PinAuthenticator
 import com.atharva.securevault.defense.DefenseManager
 import com.atharva.securevault.defense.LockoutTier
+import com.atharva.securevault.vault.audit.SecurityAuditLog
+import com.atharva.securevault.vault.audit.SecurityEventType
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,7 +53,10 @@ data class LockUiState(
 class LockViewModel(
     private val defenseManager: DefenseManager,
     private val verifyPin: (String) -> Boolean,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val auditLog: SecurityAuditLog? = null,
+    private val isSelfDestructEnabled: () -> Boolean = { false },
+    private val onSelfDestructTriggered: () -> Unit = {}
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LockUiState())
@@ -155,15 +160,34 @@ class LockViewModel(
                 }
                 _unlockEvents.tryEmit(Unit)
             } else {
+                val triggeredWipe = outcome.tier == LockoutTier.PERMANENT_LOCKOUT && isSelfDestructEnabled()
+                if (triggeredWipe) {
+                    withContext(ioDispatcher) { onSelfDestructTriggered() }
+                    auditLog?.record(
+                        SecurityEventType.SELF_DESTRUCT_WIPED,
+                        "Auto-wiped after ${outcome.failedAttempts} consecutive failures"
+                    )
+                } else if (outcome.remainingLockoutSeconds > 0L) {
+                    auditLog?.record(
+                        SecurityEventType.LOCKOUT_TRIGGERED,
+                        "${outcome.tier.displayName} (${outcome.remainingLockoutSeconds}s)"
+                    )
+                } else {
+                    auditLog?.record(
+                        SecurityEventType.UNLOCK_FAILED,
+                        "Failed attempt #${outcome.failedAttempts}"
+                    )
+                }
+
                 _uiState.update {
                     it.copy(
                         enteredPin = "",
                         isVerifying = false,
                         isError = true,
-                        feedbackMessage = if (outcome.remainingLockoutSeconds > 0L) {
-                            "Locked out for ${outcome.remainingLockoutSeconds}s"
-                        } else {
-                            "Incorrect PIN, please try again"
+                        feedbackMessage = when {
+                            triggeredWipe -> "Critical threshold reached • Vault self-destructed"
+                            outcome.remainingLockoutSeconds > 0L -> "Locked out for ${outcome.remainingLockoutSeconds}s"
+                            else -> "Incorrect PIN, please try again"
                         }
                     )
                 }
@@ -190,13 +214,19 @@ class LockViewModel(
     companion object {
         fun factory(
             defenseManager: DefenseManager,
-            pinAuthenticator: PinAuthenticator
+            pinAuthenticator: PinAuthenticator,
+            auditLog: SecurityAuditLog? = null,
+            isSelfDestructEnabled: () -> Boolean = { false },
+            onSelfDestructTriggered: () -> Unit = {}
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 return LockViewModel(
                     defenseManager = defenseManager,
-                    verifyPin = pinAuthenticator::verify
+                    verifyPin = pinAuthenticator::verify,
+                    auditLog = auditLog,
+                    isSelfDestructEnabled = isSelfDestructEnabled,
+                    onSelfDestructTriggered = onSelfDestructTriggered
                 ) as T
             }
         }

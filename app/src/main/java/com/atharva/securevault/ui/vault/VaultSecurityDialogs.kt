@@ -22,9 +22,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.atharva.securevault.session.AutoLockOption
 import com.atharva.securevault.ui.theme.*
+import com.atharva.securevault.vault.audit.AuditChainStatus
 import com.atharva.securevault.vault.audit.AuditSeverity
+import com.atharva.securevault.vault.audit.SecurityAuditEntry
 import com.atharva.securevault.vault.audit.VaultSecurityReport
 import com.atharva.securevault.vault.model.VaultItem
+import androidx.compose.ui.text.font.FontFamily
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun VaultHealthAuditDialog(
@@ -238,17 +244,25 @@ fun VaultSettingsDialog(
     biometricEnabled: Boolean,
     autofillSupported: Boolean,
     autofillEnabled: Boolean,
+    selfDestructEnabled: Boolean,
+    auditChainIntact: Boolean,
+    auditEntryCount: Int,
     isBackupBusy: Boolean,
     trashCount: Int,
     onSelectAutoLock: (AutoLockOption) -> Unit,
     onToggleBiometrics: () -> Unit,
+    onToggleSelfDestruct: (Boolean) -> Unit,
+    onOpenAuditTimeline: () -> Unit,
     onOpenAutofillSettings: () -> Unit,
     onOpenTrash: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
+    onImportCsv: () -> Unit,
+    onEmergencyWipe: () -> Unit,
     onChangePin: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    var confirmEmergencyWipe by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = SlateSurface,
@@ -348,11 +362,19 @@ fun VaultSettingsDialog(
                     onClick = onOpenTrash
                 )
 
+                // Hash-Chained Security Audit Timeline
+                SettingsActionRow(
+                    icon = Icons.Outlined.VerifiedUser,
+                    title = if (auditChainIntact) "Audit Timeline ($auditEntryCount) • Verified" else "Audit Timeline • TAMPER ALERT",
+                    subtitle = "SHA-256 hash-chained security event log",
+                    onClick = onOpenAuditTimeline
+                )
+
                 HorizontalDivider(color = OutlineVariantDark)
 
-                // Zero-Knowledge Portable Backups (.janusvault)
+                // Zero-Knowledge Portable Backups (.janusvault) & CSV Migration
                 Text(
-                    text = "Zero-Knowledge Portable Backups",
+                    text = "Backups & Migration",
                     color = WarmCream,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
@@ -371,6 +393,76 @@ fun VaultSettingsDialog(
                     enabled = !isBackupBusy,
                     onClick = onImportBackup
                 )
+                SettingsActionRow(
+                    icon = Icons.Outlined.TableChart,
+                    title = "Import Chrome / Bitwarden CSV",
+                    subtitle = "RFC 4180 parser with duplicate skipping",
+                    enabled = !isBackupBusy,
+                    onClick = onImportCsv
+                )
+
+                HorizontalDivider(color = OutlineVariantDark)
+
+                // Emergency Defense Policy
+                Text(
+                    text = "Emergency Protection",
+                    color = WarmCream,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(SlateDark)
+                        .border(1.dp, SlateHighlight, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Self-Destruct on Tier 3 Lockout",
+                            color = WarmIvory,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Auto-wipe vault & DEK after 10 consecutive failures",
+                            color = SlateLight,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Switch(
+                        checked = selfDestructEnabled,
+                        onCheckedChange = onToggleSelfDestruct,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = SlateDeep,
+                            checkedTrackColor = WarmCoral
+                        )
+                    )
+                }
+
+                if (confirmEmergencyWipe) {
+                    Button(
+                        onClick = onEmergencyWipe,
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = WarmCoral,
+                            contentColor = SlateDeep
+                        )
+                    ) {
+                        Text("Confirm Destroy All Vault Data", fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { confirmEmergencyWipe = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(1.dp, WarmCoral),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = WarmCoral)
+                    ) {
+                        Text("Emergency Wipe Vault", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         },
         confirmButton = {
@@ -646,6 +738,133 @@ fun VaultTrashDialog(
                 TextButton(onClick = onDismiss) {
                     Text("Close", color = SlateLight)
                 }
+            }
+        }
+    )
+}
+
+@Composable
+fun SecurityAuditTimelineDialog(
+    entries: List<SecurityAuditEntry>,
+    chainStatus: AuditChainStatus,
+    onDismiss: () -> Unit
+) {
+    val fmt = remember { SimpleDateFormat("MMM dd, HH:mm:ss", Locale.US) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = SlateSurface,
+        shape = RoundedCornerShape(18.dp),
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "TAMPER-EVIDENT LOG",
+                        color = AmberLight,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.sp
+                    )
+                    Text(
+                        text = "Security Timeline",
+                        color = WarmIvory,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (chainStatus.isIntact) AmberDeep else SlateDark)
+                        .border(
+                            1.dp,
+                            if (chainStatus.isIntact) AmberBorder else WarmCoral,
+                            RoundedCornerShape(8.dp)
+                        )
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (chainStatus.isIntact) "SHA-256 Verified ✓" else "TAMPERED #${chainStatus.brokenAtSequence}",
+                        color = if (chainStatus.isIntact) AmberSoft else WarmCoral,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        },
+        text = {
+            if (entries.isEmpty()) {
+                Text(
+                    text = "No security events recorded yet.",
+                    color = SlateLight,
+                    fontSize = 13.sp
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    entries.take(30).forEach { entry ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(SlateDark)
+                                .border(1.dp, SlateHighlight, RoundedCornerShape(10.dp))
+                                .padding(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "#${entry.sequence} • ${entry.type.label}",
+                                    color = WarmIvory,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = fmt.format(Date(entry.timestampMs)),
+                                    color = SlateMuted,
+                                    fontSize = 10.sp
+                                )
+                            }
+                            if (entry.detail.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = entry.detail,
+                                    color = SlateLight,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = "hash: ${entry.entryHash.take(16)}…",
+                                color = AmberSoft,
+                                fontSize = 10.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AmberPrimary,
+                    contentColor = SlateDeep
+                )
+            ) {
+                Text("Close", fontWeight = FontWeight.SemiBold)
             }
         }
     )
