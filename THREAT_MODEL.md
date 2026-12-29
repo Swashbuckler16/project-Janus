@@ -82,26 +82,29 @@
 
 ## 4. Empirical Security Findings & Quantitative Benchmarks
 
-All metrics below were collected across **19 empirical attack trials** using our dedicated Python Attack Controller running against a physical Android target device over a local Wi-Fi test harness.
+All online latency and throughput figures below are derived directly from the tracked CSV datasets in `Python attack controller/Attack-Controller/Results/` via `analyze_results.py` (with zero hardcoded tables or synthetic fallbacks). Each row explicitly states its provenance (`[Empirical CSV]`, `[Local CPU Benchmark]`, or `[Policy Ceiling]`).
 
 ### 4.1 Cryptographic Latency & Cost Multiplier
 
-| Algorithm Configuration | Iteration Count | Salt | Mean Verification Time (Device) | Mean End-to-End Latency | Computational Cost Multiplier |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Legacy Prototype (SHA-256)** | 1 (Single Pass) | None (Unsalted) | **< 0.1 ms** | ~52.4 ms | **1.0x** (Baseline) |
-| **Hardened Janus (PBKDF2-HMAC-SHA256)** | 100,000 | 128-bit Cryptographic | **440.25 ms** | ~461.62 ms | **> 4,400x Slower** |
+| Algorithm Configuration | Iteration Count | Salt | Sample Size (CSV Source) | Mean Device Latency | Mean End-to-End Roundtrip | Device Cost Multiplier |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Legacy Prototype (SHA-256)** | 1 (Single Pass) | None (Unsalted) | `n = 4,817` (`exhaustive_bruteforce_run.csv`) | **0.06 ms** | **33.88 ms** (median `25.07 ms`) | **1.0x** (Baseline) |
+| **Hardened Janus (PBKDF2-HMAC-SHA256)** | 100,000 | 128-bit Cryptographic | `n = 10` unthrottled rows (`defended_tiered_lockout.csv` + `hardened_pbkdf2_sample.csv`) | **439.80 ms** | **497.60 ms** | **~7,255x Slower** |
+
+> [!NOTE]
+> The separate `n = 100` tagged run in `baseline_sha256_unprotected.csv` recorded `0.00 ms` integer-rounded device time and `59.67 ms` median (`90.06 ms` mean, due to a brief Wi-Fi jitter burst) network roundtrip.
 
 ![Cryptographic Latency Comparison](Python%20attack%20controller/Attack-Controller/Results/plots/latency_comparison.png)
 
-### 4.2 Four-Digit PIN Space (10,000 Combinations) Exhaustion Projections
+### 4.2 Four-Digit PIN Space (10,000 Combinations) Exhaustion Analysis
 
-| Defense Tier Configuration | Feasible Request Rate | Total Time to Exhaust 10,000 PIN Space | Practical Risk Level |
-| :--- | :--- | :--- | :--- |
-| **Offline Unprotected SHA-256** (Extracted Database) | > 10,000,000 hashes/sec | **< 2 milliseconds** | **CRITICAL** (Instant Compromise) |
-| **Online SHA-256 (No Defense)** | ~20 requests/sec | **8.3 minutes** | **HIGH** (Trivial Network Attack) |
-| **Online Hardened PBKDF2 (No Rate Limit)** | ~2.2 requests/sec | **1.22 hours** | **MEDIUM** (Feasible Overnight) |
-| **Sliding Window Rate Limiter** (5 req / 10s) | 0.5 requests/sec | **5.56 hours** | **LOW** (Sustained Throttling) |
-| **Project Janus Enterprise Multi-Tier Engine** | **0 req/sec after Tier 3** | **INFINITE** (24h critical lockdown at 10 failed attempts) | **NEGLIGIBLE** (Persistent Lockout) |
+| Defense Tier Configuration | Provenance | Measured / Enforced Rate | Time to Exhaust 10,000 PIN Space | Practical Risk Level |
+| :--- | :--- | :--- | :--- | :--- |
+| **Offline Unprotected SHA-256** (Extracted Database) | `[Local CPU Benchmark]` (single-thread Python `hashlib.sha256`) | `~1.4M hashes/sec` (native C/GPU orders of magnitude faster) | **~7 ms** (single-thread Python) | **CRITICAL** (Instant Compromise) |
+| **Online SHA-256 (No Defense)** | `[Empirical CSV]` (`exhaustive_bruteforce_run.csv`: 4,817 req in 166.0 s) | **29.02 req/s** | **5.74 minutes** (extrapolated from `n = 4,817`) | **HIGH** (Trivial Network Attack) |
+| **Online Hardened PBKDF2 (No Rate Limit)** | `[Empirical CSV]` (`defended_tiered_lockout.csv` + `hardened_pbkdf2_sample.csv`, `n = 10`) | **2.01 req/s** (`497.60 ms` mean roundtrip) | **1.38 hours** (extrapolated from `n = 10`) | **MEDIUM** (Feasible Overnight) |
+| **Sliding Window Rate Limiter** (`5 req / 10s`) | `[Policy Ceiling]` (`DefenseManager.kt` deterministic cap) | **0.50 req/s** (max ceiling) | **5.56 hours** (deterministic minimum) | **LOW** (Sustained Throttling) |
+| **Project Janus Enterprise Multi-Tier Engine** | `[Empirical CSV + Policy]` (`defended_tiered_lockout.csv` + `DefenseManager.kt`) | **0 req/s after attempt 10** (HTTP 429 `PERMANENT_LOCKOUT`) | **BLOCKED** (86,400s / 24h critical lockdown at 10 failures) | **NEGLIGIBLE** (Persistent Lockout) |
 
 ![Keyspace Exhaustion Projections](Python%20attack%20controller/Attack-Controller/Results/plots/keyspace_exhaustion.png)
 
@@ -149,6 +152,6 @@ The migration logic was redesigned to adhere to a **Zero-Persistence Legacy Poli
 
 ## 6. Limitations & Future Work
 
-1. **Argon2id Memory-Hard KDF:** While PBKDF2-HMAC-SHA256 provides robust protection against CPU attacks, memory-hard functions like Argon2id provide superior resistance against FPGA and ASIC adversaries. Future phases will integrate Argon2id via Android NDK C++.
-2. **Biometric Crypto-Object Binding:** Binding biometric authentication directly to the `Cipher` object in Keystore so cryptographic keys can only be unlocked upon valid hardware biometric prompt.
+1. **Argon2id Memory-Hard KDF:** While PBKDF2-HMAC-SHA256 provides robust protection against CPU attacks, memory-hard functions like Argon2id provide superior resistance against FPGA and ASIC adversaries. Future work can integrate Argon2id via Android NDK C++.
+2. **Master Passphrase & Dual-Layer KEK Binding in `prod`:** While `BiometricCryptoManager` already enforces hardware-bound Class 3 biometric `CryptoObject` unlock and `VaultCryptoEngine` uses Keystore-backed envelope encryption, expanding `prod` beyond a 4-digit PIN to an optional full master passphrase with dual-layer HKDF binding (Keystore + user secret) would further harden offline extraction resilience.
 3. **Distributed IP Attack Shaping:** The current token bucket enforces a global device-wide budget. In multi-client network deployments, per-client-IP buckets, client reputation scores, and device attestation (Play Integrity API) should augment global rate limiting.

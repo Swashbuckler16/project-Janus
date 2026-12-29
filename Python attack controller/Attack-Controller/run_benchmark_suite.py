@@ -18,6 +18,7 @@ from main import configure_lab, get_lab_status, test_pin, DEFAULT_LAB_PIN, TARGE
 SCENARIOS = [
     {
         "name": "1. Legacy SHA-256 (Unprotected)",
+        "slug": "benchmark_legacy_sha256_unprotected",
         "algorithm": "LEGACY_SHA256",
         "defense_mode": "NONE",
         "target_pin": "0015",
@@ -26,6 +27,7 @@ SCENARIOS = [
     },
     {
         "name": "2. Dictionary Attack vs Common PIN (1234)",
+        "slug": "benchmark_dictionary_pbkdf2_unprotected",
         "algorithm": "PBKDF2_HMAC_SHA256",
         "defense_mode": "NONE",
         "target_pin": "1234",
@@ -34,6 +36,7 @@ SCENARIOS = [
     },
     {
         "name": "3. PBKDF2 + Sliding Window (5 req/10s)",
+        "slug": "benchmark_sliding_window_pbkdf2",
         "algorithm": "PBKDF2_HMAC_SHA256",
         "defense_mode": "SLIDING_WINDOW",
         "target_pin": "9999",
@@ -42,6 +45,7 @@ SCENARIOS = [
     },
     {
         "name": "4. PBKDF2 + Enterprise Token-Bucket (Burst Flood)",
+        "slug": "benchmark_token_bucket_concurrent_burst",
         "algorithm": "PBKDF2_HMAC_SHA256",
         "defense_mode": "ENTERPRISE_TOKEN_BUCKET",
         "target_pin": "9999",
@@ -64,7 +68,7 @@ def run_scenario(ip: str, port: int, lab_pin: str, scenario: dict, generate_pdf:
         lab_pin=lab_pin,
     )
 
-    log_file, writer, filename = create_log_file()
+    log_file, writer, filename = create_log_file(scenario_name=scenario.get("slug", scenario["name"]))
     start_ts = time.perf_counter()
     completed = 0
     blocked = 0

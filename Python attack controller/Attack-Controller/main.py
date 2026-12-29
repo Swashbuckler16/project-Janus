@@ -177,6 +177,11 @@ def get_config():
         help="Remotely configure target defense mode before attack"
     )
     parser.add_argument("--reset-first", action="store_true", help="Remotely reset counters & lockouts before attack")
+    parser.add_argument(
+        "--output-name",
+        default=None,
+        help="Descriptive scenario filename stem inside Results/ (e.g., defended_sliding_window_test)"
+    )
 
     return parser.parse_args()
 
@@ -251,7 +256,16 @@ if __name__ == "__main__":
         print("[*] Remotely resetting Project Janus Lab state...")
         reset_lab(config.ip, config.port, config.lab_pin)
 
-    log_file, writer, filename = create_log_file()
+    scenario_name = config.output_name
+    if not scenario_name and (config.configure_algo or config.configure_mode):
+        parts = [config.strategy]
+        if config.configure_algo:
+            parts.append(config.configure_algo.lower())
+        if config.configure_mode:
+            parts.append(config.configure_mode.lower())
+        scenario_name = "_".join(parts)
+
+    log_file, writer, filename = create_log_file(scenario_name=scenario_name)
     experiment_start = time.perf_counter()
 
     total_attempts = 0

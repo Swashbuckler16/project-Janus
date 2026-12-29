@@ -65,6 +65,10 @@ jobs:
         with:
           python-version: '3.11'
 
+      - name: Install Python Dependencies
+        working-directory: ./Python attack controller/Attack-Controller
+        run: pip install -r requirements.txt
+
       - name: Run Attack Controller Unit Tests
         working-directory: ./Python attack controller/Attack-Controller
-        run: python -m unittest discover -p "test_*.py" -v
+        run: python -W error -m unittest discover -p "test_*.py" -v
